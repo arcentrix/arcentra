@@ -23,14 +23,19 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
+// AccessTokenCookie 是 OAuth 登录回调写入的访问令牌 Cookie 名称
+const AccessTokenCookie = "accessToken"
+
 // ParseAuthorizationToken 解析 Authorization 头中的 Bearer token
+// 没有 Authorization 头时回退到 accessToken Cookie，与鉴权中间件保持一致
 func ParseAuthorizationToken(f *fiber.Ctx, secretKey string) (*jwt.AuthClaims, error) {
 	token := f.Get("Authorization")
 	if token == "" {
-		return nil, errors.New(http.TokenBeEmpty.Msg)
-	}
-
-	if t, ok := strings.CutPrefix(token, "Bearer "); ok {
+		token = strings.TrimSpace(f.Cookies(AccessTokenCookie))
+		if token == "" {
+			return nil, errors.New(http.TokenBeEmpty.Msg)
+		}
+	} else if t, ok := strings.CutPrefix(token, "Bearer "); ok {
 		token = t
 	} else {
 		return nil, errors.New(http.TokenFormatIncorrect.Msg)

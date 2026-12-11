@@ -15,6 +15,8 @@
 package jwt
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -55,6 +57,8 @@ func GenToken(userID string, secretKey []byte, accessExpired, refreshExpired tim
 	// rToken
 	rClaims := jwt.RegisteredClaims{
 		Issuer:    issUser,
+		Subject:   userID,       // 绑定用户，刷新时据此确认令牌归属
+		ID:        newTokenID(), // 保证同一秒内轮换出的令牌也不相同
 		ExpiresAt: jwt.NewNumericDate(time.Now().Add(refreshExpired)),
 	}
 	rToken, rErr := jwt.NewWithClaims(jwt.SigningMethodHS256, rClaims).SignedString(secretKey)
@@ -64,6 +68,31 @@ func GenToken(userID string, secretKey []byte, accessExpired, refreshExpired tim
 	}
 
 	return aToken, rToken, nil
+}
+
+// newTokenID 生成随机的令牌 ID
+func newTokenID() string {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(buf)
+}
+
+// RefreshTokenSubject 校验 refresh_token 并返回其绑定的用户 ID
+// 旧版本签发的 refresh_token 没有 Subject，此时返回空字符串
+func RefreshTokenSubject(rToken, secretKey string) (string, error) {
+	var claims jwt.RegisteredClaims
+	token, err := jwt.ParseWithClaims(rToken, &claims, func(token *jwt.Token) (any, error) {
+		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
+		}
+		return []byte(secretKey), nil
+	})
+	if err != nil || !token.Valid {
+		return "", errors.New(http.InvalidToken.Msg)
+	}
+	return claims.Subject, nil
 }
 
 // ParseToken 校验 access_token

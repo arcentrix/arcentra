@@ -15,12 +15,14 @@
 package router
 
 import (
+	"strings"
 	"time"
 
 	"github.com/arcentrix/arcentra/internal/control/consts"
 	"github.com/arcentrix/arcentra/internal/control/model"
 	"github.com/arcentrix/arcentra/pkg/auth"
 	"github.com/arcentrix/arcentra/pkg/http"
+	"github.com/arcentrix/arcentra/pkg/http/jwt"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -30,11 +32,12 @@ func (rt *Router) userRouter(r fiber.Router, authMW fiber.Handler) {
 		// Authentication routes (no authentication required)
 		userGroup.Post("/login", rt.login)       // POST /users/login - user login
 		userGroup.Post("/register", rt.register) // POST /users/register - user registration
+		// 刷新令牌必须在访问令牌过期后仍可调用，因此不走 authMW，由 refresh_token 本身鉴权
+		userGroup.Post("/refresh", sensitiveHTTPStatus, rt.refresh) // POST /users/refresh - refresh token
 
 		// Session routes (authentication required)
 		userGroup.Use(sensitiveHTTPStatus, authMW, rt.liveSensitiveUser())
-		userGroup.Post("/logout", rt.logout)   // POST /users/logout - user logout
-		userGroup.Post("/refresh", rt.refresh) // POST /users/refresh - refresh token
+		userGroup.Post("/logout", rt.logout) // POST /users/logout - user logout
 
 		// User resource routes (authentication required)
 		userGroup.Get("/", rt.platformAccess(consts.PermOrgManageMember), rt.getUserList)           // GET /users - list users with pagination
@@ -88,18 +91,66 @@ func (rt *Router) register(c *fiber.Ctx) error {
 
 func (rt *Router) refresh(c *fiber.Ctx) error {
 	userLogic := rt.Services.User
-	userID := auth.CurrentUserID(c, rt.HTTP.Auth.SecretKey)
-	if requested := c.Query("userID"); requested != "" && requested != userID {
+	sessionUserID := auth.CurrentUserID(c, rt.HTTP.Auth.SecretKey)
+	requested := c.Query("userID")
+	if requested != "" && sessionUserID != "" && requested != sessionUserID {
 		return sensitiveError(c, 403, "session owner mismatch")
 	}
-	refreshToken := c.Query("refreshToken")
+	refreshToken := refreshTokenFromRequest(c)
+	if refreshToken == "" {
+		return http.Err(c, http.TokenBeEmpty.Code, http.TokenBeEmpty.Msg)
+	}
+	// 访问令牌过期后仍需能刷新，所以用户以 refresh_token 绑定的 Subject 为准
+	userID, err := jwt.RefreshTokenSubject(refreshToken, rt.HTTP.Auth.SecretKey)
+	if err != nil {
+		return http.Err(c, http.InvalidToken.Code, http.InvalidToken.Msg)
+	}
+	if userID == "" {
+		// 兼容旧版本签发、没有 Subject 的 refresh_token
+		userID = sessionUserID
+	}
+	if userID == "" {
+		return http.Err(c, http.InvalidToken.Code, http.InvalidToken.Msg)
+	}
+	if sessionUserID != "" && sessionUserID != userID {
+		return sensitiveError(c, 403, "session owner mismatch")
+	}
+	if requested != "" && requested != userID {
+		return sensitiveError(c, 403, "session owner mismatch")
+	}
+	// 已禁用或已删除的用户不能续期
+	if rt.Services == nil || rt.Services.Repos() == nil {
+		return sensitiveError(c, 503, "authorization is unavailable")
+	}
+	if _, subjectErr := currentApprovalSubject(c.UserContext(), rt.Services.Repos(), userID); subjectErr != nil {
+		return sensitiveError(c, 403, "current user access denied")
+	}
 
 	token, err := userLogic.Refresh(userID, refreshToken, &rt.HTTP.Auth)
 	if err != nil {
-		return http.Err(c, http.Failed.Code, err.Error())
+		return http.Err(c, http.InvalidToken.Code, http.InvalidToken.Msg)
 	}
+	c.Locals("sensitiveAuthorized", true)
 
 	return http.Detail(c, token)
+}
+
+// refreshTokenFromRequest 按 query、JSON 请求体、refreshToken Cookie 的顺序读取刷新令牌
+func refreshTokenFromRequest(c *fiber.Ctx) string {
+	if value := strings.TrimSpace(c.Query("refreshToken")); value != "" {
+		return value
+	}
+	if len(c.Body()) > 0 {
+		var body struct {
+			RefreshToken string `json:"refreshToken"`
+		}
+		if err := c.BodyParser(&body); err == nil {
+			if value := strings.TrimSpace(body.RefreshToken); value != "" {
+				return value
+			}
+		}
+	}
+	return strings.TrimSpace(c.Cookies("refreshToken"))
 }
 
 func (rt *Router) logout(c *fiber.Ctx) error {
@@ -214,7 +265,7 @@ func (rt *Router) getUserList(c *fiber.Ctx) error {
 
 	// build response without created_at and updated_at
 	type UserResponse struct {
-		UserID           string     `json:"userID"`
+		UserID           string     `json:"userId"`
 		Username         string     `json:"username"`
 		FullName         string     `json:"fullName"`
 		Avatar           string     `json:"avatar"`
@@ -283,7 +334,7 @@ func (rt *Router) getUsersByRole(c *fiber.Ctx) error {
 
 	// build response without created_at and updated_at
 	type UserResponse struct {
-		UserID           string     `json:"userID"`
+		UserID           string     `json:"userId"`
 		Username         string     `json:"username"`
 		FullName         string     `json:"fullName"`
 		Avatar           string     `json:"avatar"`
