@@ -31,6 +31,7 @@ import (
 	"github.com/arcentrix/arcentra/pkg/log"
 	"github.com/arcentrix/arcentra/pkg/safe"
 	"github.com/arcentrix/arcentra/pkg/util"
+	"github.com/bytedance/sonic"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -168,6 +169,19 @@ func (ul *UserService) Login(login *model.Login, auth http.Auth) (*model.LoginRe
 }
 
 func (ul *UserService) Refresh(userID, rToken string, auth *http.Auth) (map[string]string, error) {
+	if userID == "" || rToken == "" {
+		return nil, errors.New(http.InvalidToken.Msg)
+	}
+	// 只接受该用户当前保存的 refresh_token，登出或轮换后旧令牌失效
+	stored, err := ul.userRepo.GetToken(consts.UserRefreshTokenKey + userID)
+	if err != nil {
+		return nil, errors.New(http.InvalidToken.Msg)
+	}
+	var info http.TokenInfo
+	if decodeErr := sonic.UnmarshalString(stored, &info); decodeErr != nil || info.RefreshToken != rToken {
+		return nil, errors.New(http.InvalidToken.Msg)
+	}
+
 	token, err := jwt.RefreshToken(auth, userID, rToken)
 	if err != nil {
 		log.Errorw("failed to refresh token", "userID", userID, "error", err)

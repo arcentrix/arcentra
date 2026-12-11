@@ -62,6 +62,8 @@ BINARIES := $(notdir $(wildcard cmd/*))
 GOLANGCI_LINT := $(LOCALBIN)/golangci-lint
 BUF_VERSION := v1.66.1
 WIRE_VERSION := v0.7.0
+# go install tool@version 默认用系统 Go 编译；wire 需要用模块要求的 Go 版本编译才能加载本项目的包
+MODULE_GO_VERSION := $(shell go env GOVERSION)
 PROTOC_GEN_GO_VERSION := v1.36.11
 PROTOC_GEN_GO_GRPC_VERSION := v1.5.1
 BUF := $(LOCALBIN)/buf-$(BUF_VERSION)/buf
@@ -137,7 +139,7 @@ wire-install: $(WIRE) ## install the pinned Wire version
 
 $(WIRE):
 	mkdir -p $(dir $(WIRE))
-	GOBIN=$(dir $(WIRE)) go install github.com/google/wire/cmd/wire@$(WIRE_VERSION)
+	GOTOOLCHAIN=$(MODULE_GO_VERSION) GOBIN=$(dir $(WIRE)) go install github.com/google/wire/cmd/wire@$(WIRE_VERSION)
 
 .PHONY: wire
 wire: buf wire-install ## generate dependency injection code

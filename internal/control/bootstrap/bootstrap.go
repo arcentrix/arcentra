@@ -137,6 +137,9 @@ func NewApp(
 
 	app.grpcRequired.Store(appConf != nil && appConf.Grpc.Port > 0)
 	rt.Readiness = app.Ready
+	if pluginMgr != nil {
+		rt.Plugins = pluginMgr
+	}
 	app.HTTPApp = rt.Router()
 
 	cleanup := func() {
