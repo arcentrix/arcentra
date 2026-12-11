@@ -40,6 +40,8 @@ type Router struct {
 	AppConf     *config.AppConfig
 	// Readiness 在启动依赖和 gRPC 服务就绪后返回 true
 	Readiness func() bool
+	// Plugins 提供已注册插件的只读元信息，为空时插件列表返回空数组
+	Plugins PluginLister
 }
 
 const (
@@ -223,4 +225,7 @@ func (rt *Router) routerGroup(r fiber.Router) {
 
 	// pipeline templates
 	rt.pipelineTemplateRouter(r, auth, subject)
+
+	// plugins (read-only metadata)
+	rt.pluginRouter(r, auth)
 }
