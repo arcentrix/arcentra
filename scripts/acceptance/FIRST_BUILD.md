@@ -18,10 +18,12 @@ network policy or privileges.
    /path/to/private-control.toml --username YOUR_SELECTED_ACCOUNT`, restart Control
    and sign in again. Ordinary registration does not grant administrator rights.
 3. As that administrator, configure the default object store through the existing
-   `/api/v1/storage/configs` API and Agent signing configuration through
-   `/api/v1/settings/AGENT_SECRET_KEY`, then restart Control as documented for
-   startup-bound configuration. Supply only values already approved for that
-   installation. Saving configuration alone does not prove connectivity.
+   `/api/v1/storage/configs` API. `migrate` generates a random Agent signing key
+   (`AGENT_SECRET_KEY`) and seeds `AGENT_AUTO_APPROVE` as off on a new database,
+   and never overwrites existing values. To use an approved key instead, replace
+   it through `/api/v1/settings/AGENT_SECRET_KEY` and restart Control as
+   documented for startup-bound configuration. Saving configuration alone does
+   not prove connectivity.
 4. Use **Models → Agents** to create an enrollment token. Start the Agent with its
    approved private configuration, verified Control TLS and private identity
    directory. Review and explicitly approve the pending Agent in the Agent UI.

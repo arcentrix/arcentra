@@ -24,7 +24,15 @@ import (
 	"gorm.io/gorm"
 )
 
+// newFirstBuildFixture 模拟签名密钥尚未配置的旧库：迁移会自动写入密钥，这里删掉它以覆盖未配置的情况
 func newFirstBuildFixture(t *testing.T) adminFixture {
+	t.Helper()
+	f := newMigratedFirstBuildFixture(t)
+	require.NoError(t, f.db.Where("name = ?", consts.SettingNameAgentSecretKey).Delete(&model.Setting{}).Error)
+	return f
+}
+
+func newMigratedFirstBuildFixture(t *testing.T) adminFixture {
 	t.Helper()
 	f := newAdminFixture(t)
 	sessions := &adminSessions{values: map[string]string{}}
@@ -211,6 +219,14 @@ func TestFirstBuildPermissionsGateConfigurationAndAgentIndependently(t *testing.
 	require.Equal(t, "restricted", detail.Configuration.Access)
 	require.Equal(t, "visible", detail.Agent.Access)
 	require.NotContains(t, raw, "agentSigningConfigured")
+}
+
+func TestFirstBuildReportsSigningKeySeededByMigration(t *testing.T) {
+	f := newMigratedFirstBuildFixture(t)
+	detail, raw := firstBuildRead(t, f, "admin")
+	require.NotNil(t, detail.Configuration.AgentSigningConfigured)
+	require.True(t, *detail.Configuration.AgentSigningConfigured)
+	require.NotContains(t, raw, "secret_key")
 }
 
 func TestFirstBuildConfigurationRefreshIsSecretFreeAndNotReadiness(t *testing.T) {

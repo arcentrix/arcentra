@@ -98,7 +98,7 @@ func (al *AgentService) ApproveAgent(ctx context.Context, agentID string) error 
 }
 
 // getAutoApproveSetting reads the live approval policy. Missing, malformed, or unavailable
-// policy requires manual approval; the migration explicitly seeds auto_approve=true.
+// policy requires manual approval; the migration seeds auto_approve=false.
 func (al *AgentService) getAutoApproveSetting(ctx context.Context) (bool, error) {
 	setting, err := al.settingService.GetSetting(ctx, consts.SettingNameAgentAutoApprove)
 	if err != nil {

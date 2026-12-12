@@ -131,16 +131,16 @@ func (a *AgentServiceImpl) dynamicRegister(ctx context.Context, req *agentv1.Reg
 		RuntimeCapabilities: agentRuntimeCapabilities(req.RuntimeCapabilities, req.Os),
 	}
 
-	if err := a.agentService.DynamicRegisterAgent(ctx, agentID, agentName, agent); err != nil {
-		log.Errorw("failed to create agent via dynamic registration", "error", err)
-		return nil, status.Errorf(codes.Internal, "failed to register agent")
-	}
-
-	// Generate per-agent auth token
+	// 先签发令牌再落库：签名密钥缺失时直接拒绝，不留下无法使用的待审批记录
 	authToken, err := a.agentService.GenerateAgentToken(ctx, agentID)
 	if err != nil {
 		log.Errorw("failed to generate auth token", "agentID", agentID, "error", err)
-		return nil, status.Errorf(codes.Internal, "failed to generate auth token")
+		return nil, status.Error(codes.FailedPrecondition, "agent signing key is not configured on the control plane; run migrate or set AGENT_SECRET_KEY")
+	}
+
+	if err := a.agentService.DynamicRegisterAgent(ctx, agentID, agentName, agent); err != nil {
+		log.Errorw("failed to create agent via dynamic registration", "error", err)
+		return nil, status.Errorf(codes.Internal, "failed to register agent")
 	}
 
 	// Check if pending approval
