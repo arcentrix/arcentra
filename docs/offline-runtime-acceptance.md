@@ -22,7 +22,7 @@ The first hosted implementation-level runtime acceptance passed on **2026-10-14*
 
 All five named tests passed: backend, standalone session, durable controller,
 active-process crash/recovery, and whole-job acceptance. The whole-job path used
-real Process scheduling, Kafka, container shell execution, authenticated TLS gRPC,
+real Process scheduling, the message queue, container shell execution, authenticated TLS gRPC,
 MySQL and S3-compatible object storage. It verified source checkout, sequential
 shell steps, persisted logs, byte-checked artifacts, background-process sealing,
 special-file/FIFO rejection, lost acknowledgments, same-journal restart, control-

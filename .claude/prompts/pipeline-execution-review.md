@@ -82,7 +82,7 @@
 ### 跨阶段
 
 - 状态机迁移必须经 `pkg/statemachine.Transition()`，禁止直接赋值
-- 所有 IO（DB / Kafka / gRPC）必须接收 `ctx`
+- 所有 IO（DB / NATS / gRPC）必须接收 `ctx`
 - 所有 goroutine（reconcile loop、wait goroutine、backflow consumer）走 `safe.SafelyGo`
 - Coordinator 持有的 `runID` 应贯穿日志（`log.With("runID", ...)`）和 trace span
 

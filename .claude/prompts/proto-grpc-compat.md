@@ -1,8 +1,8 @@
-# Proto / gRPC / Kafka Compatibility Review
+# Proto / gRPC / NATS Compatibility Review
 
 ## Purpose
 
-审查 proto 修改、新增 / 修改 gRPC 服务、新增 Kafka topic 或 CloudEvents 类型时的兼容性与下游契约。
+审查 proto 修改、新增 / 修改 gRPC 服务、新增 NATS topic 或 CloudEvents 类型时的兼容性与下游契约。
 
 ## Context
 
@@ -15,8 +15,8 @@
 - 生成代码：`api/**/*.pb.go`、`api/**/*_grpc.pb.go`（**不可手编辑**，执行 `make buf`）
 - Buf 配置：`api/buf.yaml`、`api/buf.gen.yaml`
 - gRPC 服务实现：控制平面在 `internal/control/router/`，Agent 在 `internal/agent/router/` 或 service 层
-- Kafka publisher：`internal/shared/executor/publisher_kafka.go`（CloudEvents）
-- 任务队列（Kafka）：`pkg/nova/` 任务 payload 用 proto 序列化
+- NATS publisher：`internal/shared/executor/publisher_nats.go`（CloudEvents）
+- 任务队列（NATS JetStream）：`pkg/nova/` 任务 payload 用 proto 序列化
 
 ## Task
 
@@ -40,15 +40,15 @@
 - 拦截器顺序：tracing → auth → recover → log → metrics 是否保持？
 - Agent 调控制平面：是否带 `agentID` / `trace-id` 元数据？
 
-### 3. Kafka topic / 消息
+### 3. NATS topic / 消息
 
 - 新增 topic：是否在 `conf.d/` 默认配置中登记？是否有 `topic_prefix` 命名规范（`arcentra.<env>.<domain>`）？
-- 消息 key：是否按 `runID` / `jobRunID` / `agentID` 选 key，保证同分区有序？
+- 消息 key：是否按 `runID` / `jobRunID` / `agentID` 选 key（写入 `Arcentra-Key` 头部）？
 - 消息体：是否使用 proto 二进制（不要 JSON）？
 - 消费者：是否处理重复消费（幂等去重）？
 - 兼容性：旧消费者能否优雅跳过未知字段？
 
-### 4. CloudEvents（`internal/shared/executor/publisher_kafka.go`）
+### 4. CloudEvents（`internal/shared/executor/publisher_nats.go`）
 
 - 新增事件类型：常量是否落在统一位置（如 `executor/event_*.go`）？
 - type 命名：是否 `arcentra.<domain>.<action>`（snake_case 或 dot-case 统一）？
@@ -77,7 +77,7 @@
 - 新增字段在末尾追加 tag number，不在中间插入
 - enum 0 值固定为 `*_UNSPECIFIED`
 - gRPC 错误必须用 `status.Error(codes.*, ...)`
-- Kafka 消息体用 proto，不用 JSON
+- NATS 消息体用 proto，不用 JSON
 - 修改 `.proto` 后必须 `make buf` 并提交生成代码
 - 生成代码（`*.pb.go` / `*_grpc.pb.go`）不允许手编辑
 
@@ -94,7 +94,7 @@
 1. 总体结论（兼容 / 需要灰度 / 破坏性）
 2. 字段级 wire 兼容性问题（按文件:行号）
 3. gRPC 服务 / 流式 / 错误码问题
-4. Kafka / CloudEvents 契约问题
+4. NATS / CloudEvents 契约问题
 5. 下游影响列表
 6. 推荐的灰度 / 版本策略
 7. 是否需要更新 `.claude/context/*.md`
@@ -107,7 +107,7 @@
 - [ ] `make buf` 已执行
 - [ ] 生成代码未手编辑
 - [ ] gRPC 错误使用 `status.Error`
-- [ ] Kafka topic 命名 / 分区 key 合理
+- [ ] NATS topic 命名 / 消息 key 合理
 - [ ] CloudEvents type / source / id 完整
 - [ ] Nova 新 TaskType 已加 Worker dispatcher
 - [ ] 下游消费者契约已沟通

@@ -45,7 +45,7 @@ Arcentra 是一个完整的 CI/CD 平台，主要包括：
   - 偏 Clean Architecture / 分层架构
 - **存储**：MySQL 8（InnoDB）
 - **消息 / 队列**
-  - Kafka
+  - NATS JetStream
   - 任务队列（参考 asynq 的接口风格）
 - **部署方式**
   - Kubernetes
@@ -144,7 +144,7 @@ Arcentra 是一个完整的 CI/CD 平台，主要包括：
 ## Agent 职责
 
 - 通过 gRPC 与平台端通信
-- 从任务队列中拉取任务（Kafka / Redis 风格）
+- 从任务队列中拉取任务（NATS JetStream 拉取消费）
 - 调用 Executor 执行任务
 - 上报执行状态、日志与指标
 

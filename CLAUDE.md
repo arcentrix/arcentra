@@ -36,25 +36,25 @@ Arcentra 是一个云原生 CI/CD 控制平面，由 **两个进程** 组成 —
 - **`repo/`** — 封装 GORM 的 Repository 接口（`IPipelineRepository`、`IAgentRepository` 等）。聚合在 `repo.Repositories` 中。Service 层严禁直接使用 GORM。
 - **`service/`** — 业务逻辑服务，聚合在 `service.Services` 中。`IPipelineEngine` 接口桥接到流水线执行引擎。
 - **`router/`** — Fiber v2 HTTP 路由，位于 `/api/v1/` 下。中间件链：RealIP → RequestID → Trace → Recover → Metrics → CORS → UnifiedResponse → AccessLog → i18n → pprof。按路由组应用 JWT 鉴权中间件。
-- **`process/`** — 流水线编排引擎。`Process.Submit()` 为每次运行创建 `Coordinator`，构建带 DAG 调度的 `ExecutionContext`。`Coordinator.Execute()` 通过状态机推进运行状态，并通过 Nova 任务队列将 Agent 绑定作业入队到 Kafka。
+- **`process/`** — 流水线编排引擎。`Process.Submit()` 为每次运行创建 `Coordinator`，构建带 DAG 调度的 `ExecutionContext`。`Coordinator.Execute()` 通过状态机推进运行状态，并通过 Nova 任务队列将 Agent 绑定作业入队到 NATS JetStream。
 
 ### Agent（`internal/agent/`）
 
-- 由 `internal/agent/bootstrap/bootstrap.go` 引导启动。通过 gRPC 向控制平面注册，发送心跳，并从 Kafka 消费任务。
+- 由 `internal/agent/bootstrap/bootstrap.go` 引导启动。通过 gRPC 向控制平面注册，发送心跳，并从 NATS JetStream 消费任务。
 - **`taskqueue/worker.go`** — Nova 任务队列消费者。分发 `TaskTypeJobRun`（克隆 → 下载产物 → 执行所有步骤）和 `TaskTypeStepRun`（单步执行）。通过 gRPC 上报状态。
 - **`outbox/`** — 基于 WAL 的发件箱模式，用于 Agent 到控制平面的可靠事件投递。
 
 ### 共享代码（`internal/shared/`）
 
 - **`pipeline/`** — 核心流水线执行引擎：`Context`（gin 风格的运行时对象，含状态机）、`Executor`（DAG 协调循环）、`Task`/`TaskFramework`（作业生命周期：prepare → create → start → queue → wait → backflow）、`Reconciler`（基于 DAG 的调度）。流水线规格通过 protobuf（`api/pipeline/v1/pipeline_spec.proto`）定义。
-- **`executor/`** — 步骤执行：`ShellExecutor`、`PluginExecutor`、`UnifiedExecutor`（本地 vs 远程分发）。将 CloudEvents 发布到 Kafka。
+- **`executor/`** — 步骤执行：`ShellExecutor`、`PluginExecutor`、`UnifiedExecutor`（本地 vs 远程分发）。将 CloudEvents 发布到 NATS JetStream。
 - **`storage/`** — 多云对象存储（S3、MinIO、OSS、GCS、COS），统一使用 `IStorage` 接口。
 - **`notify/`** — 11 通道通知系统（邮件、Slack、钉钉、企微、飞书/Lark、Webhook 等），支持 Go 模板渲染。
 - **`grpc/`** — gRPC 服务端/客户端封装，带 tracing、鉴权、日志、恢复拦截器。
 
 ### 关键库（`pkg/`）
 
-- **`pkg/nova/`** — 基于 Kafka 的任务队列，支持时间轮、优先级队列、延迟调度和批量聚合。
+- **`pkg/nova/`** — 基于 NATS JetStream 的任务队列，支持时间轮、优先级队列、延迟调度和批量聚合。
 - **`pkg/plugin/`** — 插件框架，包含生命周期管理、12 种插件类型、Action 路由和 TOML 配置热加载。
 - **`pkg/cron/`** — 分布式 Cron 调度器，基于 Redis 去重（`SET NX`）。
 - **`pkg/dag/`** — 通用 DAG，支持环检测和拓扑排序。

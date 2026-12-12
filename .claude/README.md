@@ -20,6 +20,6 @@
 - 新增提示词必须在对应 README 中登记
 - 废弃提示词移动到 `.claude/archive/deprecated/`
 - 不允许在提示词中写入密钥、token、生产账号、数据库密码等敏感信息
-- 修改 proto、Kafka topic、Nova 任务类型、Wire 依赖图、GORM 模型或流水线执行 FSM 时，需要同步更新相关 context 文件
+- 修改 proto、NATS topic、Nova 任务类型、Wire 依赖图、GORM 模型或流水线执行 FSM 时，需要同步更新相关 context 文件
 - 不允许让 Claude 在 `pkg/` 中直接访问数据库，也不允许在 service 层直接使用 GORM
 - 不允许让 Claude 用裸 `go func` 启动 goroutine，统一走 `safe.SafelyGo`

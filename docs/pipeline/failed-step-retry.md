@@ -108,7 +108,7 @@ source tree `af529d00f50999cf4f5b9c1f9be9cbca7b6a6841`; the tested merge is
   and prior runtime regressions passed without skipped tests. Earlier steps ran
   once, the selected failed command twice, with one generation/session/init,
   one Resume and one final publication. Exact receipt/CAS/job ACK replay and
-  independently observed Kafka duplication preserved bytes, claims and digests.
+  independently observed message-queue redelivery preserved bytes, claims and digests.
   Background/zombie/cancel refusals had no successor effects, Resume or artifact;
   uncertain Resume had one Resume call but no successor effects or artifact.
 - [Cleanup artifact 11949518772](https://github.com/arcentrix/arcentra/actions/runs/38684719818/artifacts/11949518772)

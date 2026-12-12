@@ -52,7 +52,7 @@
 
 ### 6. 生命周期
 
-- 单例：DB 连接 / Kafka 客户端 / Redis 客户端 应该是进程级单例
+- 单例：DB 连接 / NATS 连接 / Redis 客户端 应该是进程级单例
 - 请求级对象：不应该通过 Wire 注入（用参数传递 `ctx` / 请求对象）
 - Wire 不管理对象 `Close()`，需要在 `bootstrap.Bootstrap` 注册 shutdown 钩子
 

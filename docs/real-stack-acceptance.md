@@ -1,10 +1,10 @@
 # Disposable real-stack and browser acceptance
 
-The normal PR/main CI has a separate, time-bounded acceptance job after the existing quality gate. It uses standard GitHub-hosted Ubuntu, read-only repository permissions, fixed official MySQL/Kafka/Redis versions and a pinned official MinIO source build, and the lockfile's official Playwright Chromium. It does not use production secrets, `pull_request_target`, privileged containers, production deployment, or paid infrastructure provisioning.
+The normal PR/main CI has a separate, time-bounded acceptance job after the existing quality gate. It uses standard GitHub-hosted Ubuntu, read-only repository permissions, fixed official MySQL/NATS/Redis versions and a pinned official MinIO source build, and the lockfile's official Playwright Chromium. It does not use production secrets, `pull_request_target`, privileged containers, production deployment, or paid infrastructure provisioning.
 
 ## Two complementary checks
 
-1. `TestRealStackAcceptance` runs the production Process → real Kafka → Agent shell → authenticated TLS gRPC → MySQL path, real object storage and Kafka log persistence. It checks artifact bytes/identity, duplicate task suppression, lost terminal acknowledgments and failure results. CI executes this scenario twice in separate fresh `arcentra_acceptance_realstack_1` and `arcentra_acceptance_realstack_2` schemas; neither is the browser database. Each pass independently loses both a committed step ACK and a committed producer-job ACK, waits for durable outbox drain, and requires identical replay payloads/claims and persisted digests plus exactly one command execution.
+1. `TestRealStackAcceptance` runs the production Process → real NATS JetStream → Agent shell → authenticated TLS gRPC → MySQL path, real object storage and NATS log persistence. It checks artifact bytes/identity, duplicate task suppression, lost terminal acknowledgments and failure results. CI executes this scenario twice in separate fresh `arcentra_acceptance_realstack_1` and `arcentra_acceptance_realstack_2` schemas; neither is the browser database. Each pass independently loses both a committed step ACK and a committed producer-job ACK, waits for durable outbox drain, and requires identical replay payloads/claims and persisted digests plus exactly one command execution.
 2. `scripts/acceptance/run_actual_app.py` launches the compiled CLI, Control and Agent. It explicitly migrates a separate empty `arcentra_acceptance` database, registers a synthetic user through HTTP, stops Control, runs the real bootstrap-admin CLI, restarts, configures storage and Agent registration through authorized APIs, enrolls an Agent over verified TLS, approves it, and resumes its persisted identity. A browser then logs in and creates a project/pipeline, reviews the real Git definition, starts an actual build and verifies downloaded artifact bytes and refresh/re-login persistence. No API interception, token injection, pre-seeded business rows or double-encoded password workaround is allowed.
 
 The real-stack fixture now constructs the producer through the production Control provider and the worker through `StartWorker`, exercising the shared transport validation. Its Sonic producer and JSON worker also exercise the existing compatible JSON envelope; the actual-app configurations use Sonic at both ends.
@@ -25,7 +25,7 @@ All values are temporary fixture configuration, not repository secrets:
 
 - `ARCENTRA_REAL_STACK=1` and `ARCENTRA_REQUIRE_REAL_STACK=1`
 - `ARCENTRA_TEST_MYSQL_DSN` with numeric loopback and a disposable acceptance schema
-- `ARCENTRA_TEST_KAFKA_BROKERS=127.0.0.1:19092`
+- `ARCENTRA_TEST_NATS_URL=nats://127.0.0.1:14222`
 - `ARCENTRA_TEST_REDIS_ADDRESS=127.0.0.1:16379`
 - `ARCENTRA_TEST_S3_ENDPOINT=http://127.0.0.1:19000` plus synthetic access/secret keys
 
@@ -41,7 +41,7 @@ Current project creation accepts an operator-selected organization identifier; o
 
 The assistant's cloud workspace has no supported container runtime and Chromium's socket is denied. It can compile these tests, run safeguards and existing process integration, but cannot claim the real services/browser passed here. Do not bypass the restriction or switch to a user's computer. The official hosted-runner result is the evidence for this gate.
 
-References: [GitHub service containers](https://docs.github.com/en/actions/tutorials/use-containerized-services/use-docker-service-containers), [Apache Kafka Docker examples](https://github.com/apache/kafka/tree/trunk/docker/examples), [Playwright CI](https://playwright.dev/docs/ci).
+References: [GitHub service containers](https://docs.github.com/en/actions/tutorials/use-containerized-services/use-docker-service-containers), [NATS Docker image](https://hub.docker.com/_/nats), [Playwright CI](https://playwright.dev/docs/ci).
 
 ## MinIO source-only test distribution
 

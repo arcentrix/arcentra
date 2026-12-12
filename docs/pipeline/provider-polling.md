@@ -30,4 +30,4 @@ Existing migration 009 provides durable streams; this extension adds no schema m
 
 ## Acceptance evidence
 
-Tests use synthetic TLS provider responses and temporary Git repositories. Repository races run against disposable MySQL in the hosted acceptance lane; execution tests traverse the real Process, Kafka, Agent and S3-compatible storage. Frontend fixture tests exercise provider-specific controls and authorization states. These fixtures do not establish real GitHub/Gitea account connectivity or remote provider behavior. Exact successful commit/run/artifact evidence is recorded separately after CI completes.
+Tests use synthetic TLS provider responses and temporary Git repositories. Repository races run against disposable MySQL in the hosted acceptance lane; execution tests traverse the real Process, NATS JetStream, Agent and S3-compatible storage. Frontend fixture tests exercise provider-specific controls and authorization states. These fixtures do not establish real GitHub/Gitea account connectivity or remote provider behavior. Exact successful commit/run/artifact evidence is recorded separately after CI completes.
