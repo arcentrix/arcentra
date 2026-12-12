@@ -27,30 +27,37 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// seedDefaultSettings 为新库写入 agent 注册依赖的系统设置，已存在的设置保持不变：
-//   - AGENT_SECRET_KEY：签发 agent 令牌用的随机密钥，每个库独立生成，可通过设置接口轮换
-//   - AGENT_AUTO_APPROVE：默认关闭，新注册的 agent 需要管理员审批
+// seedDefaultSettings 为新库写入明确的 agent 审批策略（默认关闭自动审批），已有值不覆盖。
+// 签名密钥不在迁移时生成：首次构建引导要求管理员显式配置，见 EnsureAgentSigningKey。
 func seedDefaultSettings(ctx context.Context, db *gorm.DB) error {
-	secret, err := newAgentSecretSetting()
-	if err != nil {
-		return err
-	}
 	autoApprove, err := json.Marshal(map[string]bool{"auto_approve": false})
 	if err != nil {
 		return err
 	}
-	seeds := []model.Setting{
-		{Name: consts.SettingNameAgentSecretKey, Value: secret},
-		{Name: consts.SettingNameAgentAutoApprove, Value: autoApprove},
+	_, err = createSettingIfAbsent(ctx, db, consts.SettingNameAgentAutoApprove, autoApprove)
+	return err
+}
+
+// EnsureAgentSigningKey 在尚未配置时生成随机的 agent 签名密钥（AGENT_SECRET_KEY），
+// 已有密钥保持不变。返回是否新生成。
+func EnsureAgentSigningKey(ctx context.Context, db *gorm.DB) (bool, error) {
+	if db == nil {
+		return false, fmt.Errorf("database is required")
 	}
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for i := range seeds {
-			if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "name"}}, DoNothing: true}).Create(&seeds[i]).Error; err != nil {
-				return fmt.Errorf("seed setting %s: %w", seeds[i].Name, err)
-			}
-		}
-		return nil
-	})
+	secret, err := newAgentSecretSetting()
+	if err != nil {
+		return false, err
+	}
+	return createSettingIfAbsent(ctx, db, consts.SettingNameAgentSecretKey, secret)
+}
+
+func createSettingIfAbsent(ctx context.Context, db *gorm.DB, name string, value []byte) (bool, error) {
+	setting := model.Setting{Name: name, Value: value}
+	result := db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "name"}}, DoNothing: true}).Create(&setting)
+	if result.Error != nil {
+		return false, fmt.Errorf("seed setting %s: %w", name, result.Error)
+	}
+	return result.RowsAffected > 0, nil
 }
 
 func newAgentSecretSetting() ([]byte, error) {

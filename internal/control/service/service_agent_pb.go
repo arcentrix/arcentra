@@ -135,7 +135,7 @@ func (a *AgentServiceImpl) dynamicRegister(ctx context.Context, req *agentv1.Reg
 	authToken, err := a.agentService.GenerateAgentToken(ctx, agentID)
 	if err != nil {
 		log.Errorw("failed to generate auth token", "agentID", agentID, "error", err)
-		return nil, status.Error(codes.FailedPrecondition, "agent signing key is not configured on the control plane; run migrate or set AGENT_SECRET_KEY")
+		return nil, status.Error(codes.FailedPrecondition, "agent signing key is not configured on the control plane; run arcentra-cli agent-signing-key or set AGENT_SECRET_KEY")
 	}
 
 	if err := a.agentService.DynamicRegisterAgent(ctx, agentID, agentName, agent); err != nil {

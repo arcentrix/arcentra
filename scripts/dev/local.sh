@@ -5,7 +5,7 @@
 # 运行时生成的配置、密钥和管理员密码都放在 .dev/（已加入 .gitignore）。
 #
 # 用法：
-#   scripts/dev/local.sh setup   生成代码、编译、生成本地配置、迁移数据库、创建管理员
+#   scripts/dev/local.sh setup   生成代码、编译、生成本地配置、迁移数据库、生成 agent 签名密钥、创建管理员
 #   scripts/dev/local.sh start   启动控制面（前台运行，Ctrl+C 退出）
 #   scripts/dev/local.sh all     setup 之后直接 start
 #
@@ -128,6 +128,8 @@ setup() {
 	go build -o "$BIN_DIR/cli" ./cmd/cli
 	render_config
 	"$BIN_DIR/cli" migrate --conf "$CONF"
+	# 本地开发直接生成 agent 签名密钥（已有则不变），省去手工配置
+	"$BIN_DIR/cli" agent-signing-key --conf "$CONF"
 	ensure_admin
 }
 
