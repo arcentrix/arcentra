@@ -30,7 +30,15 @@ import (
 
 type statusSubscription struct {
 	params WSParams
+	// 以下取自订阅时的步骤记录，用于和事件按名称、运行精确匹配
+	pipelineRunID string
+	jobName       string
+	stepName      string
+	lastStatus    int
 }
+
+// statusPollInterval 为轮询订阅步骤状态的间隔；Agent 执行的步骤经 gRPC 回报状态，不产生步骤事件
+var statusPollInterval = time.Second
 
 var (
 	statusTopic = "EVENT_PIPELINE"
@@ -61,15 +69,21 @@ func (h *WSHandle) handleStatus(conn ws.Conn, action string, params WSParams) er
 		return nil
 	}
 
-	h.addStatusSubscription(conn.ID(), params)
+	h.addStatusSubscription(conn.ID(), params, stepRun)
 	h.startStatusConsumer()
 	return nil
 }
 
-func (h *WSHandle) addStatusSubscription(connID string, params WSParams) {
+func (h *WSHandle) addStatusSubscription(connID string, params WSParams, stepRun *model.StepRun) {
+	sub := &statusSubscription{params: params, jobName: deriveJobName(params.PipelineID, params.JobID)}
+	if stepRun != nil {
+		sub.pipelineRunID = stepRun.PipelineRunID
+		sub.stepName = stepRun.Name
+		sub.lastStatus = stepRun.Status
+	}
 	h.statusMu.Lock()
 	defer h.statusMu.Unlock()
-	h.statusSubs[connID] = &statusSubscription{params: params}
+	h.statusSubs[connID] = sub
 }
 
 func (h *WSHandle) removeStatusSubscription(connID string) {
@@ -83,7 +97,94 @@ func (h *WSHandle) startStatusConsumer() {
 		safe.Go(func() {
 			h.consumeStatusEvents()
 		})
+		safe.Go(func() {
+			h.pollStatusSubscriptions()
+		})
 	})
+}
+
+// pollStatusSubscriptions 定期读取订阅步骤的最新状态，有变化时推送，进入终态后结束订阅
+func (h *WSHandle) pollStatusSubscriptions() {
+	ticker := time.NewTicker(statusPollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-h.statusStop:
+			return
+		case <-ticker.C:
+			h.refreshStatusSubscriptions()
+		}
+	}
+}
+
+func (h *WSHandle) refreshStatusSubscriptions() {
+	type pending struct {
+		connID string
+		params WSParams
+		last   int
+	}
+	h.statusMu.RLock()
+	subs := make([]pending, 0, len(h.statusSubs))
+	for connID, sub := range h.statusSubs {
+		subs = append(subs, pending{connID: connID, params: sub.params, last: sub.lastStatus})
+	}
+	h.statusMu.RUnlock()
+
+	for _, item := range subs {
+		stepRun, err := h.getStepRun(item.params)
+		if err != nil || stepRun == nil || stepRun.Status == item.last {
+			continue
+		}
+		h.statusMu.Lock()
+		sub, ok := h.statusSubs[item.connID]
+		if ok && sub.params == item.params {
+			sub.lastStatus = stepRun.Status
+			if !isRunningStatus(stepRun.Status) {
+				delete(h.statusSubs, item.connID)
+			}
+		}
+		h.statusMu.Unlock()
+		if !ok || sub.params != item.params {
+			continue
+		}
+		conn, found := h.hub.GetConn(item.connID)
+		if !found {
+			continue
+		}
+		_ = h.sendMessage(conn, channelStatus, "status", item.params, map[string]any{
+			"pipelineId": item.params.PipelineID,
+			"jobId":      item.params.JobID,
+			"stepRunId":  item.params.StepRunID,
+			"eventType":  "arcentra.step.status",
+			"status":     stepStatusName(stepRun.Status),
+			"subject":    "",
+			"raw":        stepRun,
+		})
+	}
+}
+
+// stepStatusName 把步骤状态码转成事件里使用的状态名
+func stepStatusName(status int) string {
+	switch status {
+	case model.JobRunStatusPending:
+		return "pending"
+	case model.JobRunStatusQueued:
+		return "queued"
+	case model.JobRunStatusRunning:
+		return "running"
+	case model.JobRunStatusSuccess:
+		return "succeeded"
+	case model.JobRunStatusFailed:
+		return "failed"
+	case model.JobRunStatusCancelled:
+		return "cancelled"
+	case model.JobRunStatusTimeout:
+		return "timeout"
+	case model.JobRunStatusSkipped:
+		return "skipped"
+	default:
+		return "unknown"
+	}
 }
 
 func (h *WSHandle) consumeStatusEvents() {
@@ -134,7 +235,7 @@ func (h *WSHandle) dispatchStatusEvent(event map[string]any) {
 	h.statusMu.RLock()
 	defer h.statusMu.RUnlock()
 	for connID, sub := range h.statusSubs {
-		if !matchStatusSubscription(sub.params, info) {
+		if !matchStatusSubscription(sub, info) {
 			continue
 		}
 		conn, ok := h.hub.GetConn(connID)
@@ -142,9 +243,9 @@ func (h *WSHandle) dispatchStatusEvent(event map[string]any) {
 			continue
 		}
 		payload := map[string]any{
-			"pipelineId": info.pipelineID,
-			"jobId":      info.jobID,
-			"stepRunId":  info.stepRunID,
+			"pipelineId": sub.params.PipelineID,
+			"jobId":      sub.params.JobID,
+			"stepRunId":  sub.params.StepRunID,
 			"eventType":  info.eventType,
 			"status":     info.status,
 			"subject":    info.subject,
@@ -171,14 +272,15 @@ func isRunningStatus(status int) bool {
 }
 
 type eventInfo struct {
-	eventType  string
-	subject    string
-	status     string
-	pipelineID string
-	jobName    string
-	stepName   string
-	jobID      string
-	stepRunID  string
+	eventType     string
+	subject       string
+	status        string
+	pipelineID    string
+	pipelineRunID string
+	jobName       string
+	stepName      string
+	jobID         string
+	stepRunID     string
 }
 
 func parseEventInfo(event map[string]any) eventInfo {
@@ -193,10 +295,8 @@ func parseEventInfo(event map[string]any) eventInfo {
 	if value, ok := event["pipelineID"].(string); ok {
 		info.pipelineID = value
 	}
-	if info.pipelineID == "" {
-		if value, ok := event["pipelineNamespace"].(string); ok {
-			info.pipelineID = value
-		}
+	if value, ok := event["pipelineRunID"].(string); ok {
+		info.pipelineRunID = value
 	}
 	if value, ok := event["stepId"].(string); ok {
 		info.stepName = value
@@ -209,10 +309,8 @@ func parseEventInfo(event map[string]any) eventInfo {
 	}
 
 	if info.subject != "" {
-		pipelineID, jobName, stepName := parseSubject(info.subject)
-		if info.pipelineID == "" {
-			info.pipelineID = pipelineID
-		}
+		// 主题里的是流水线命名空间，不是 ID，只取作业名和步骤名
+		_, jobName, stepName := parseSubject(info.subject)
 		if info.jobName == "" {
 			info.jobName = jobName
 		}
@@ -261,13 +359,27 @@ func parseSubject(subject string) (pipelineID, jobName, stepName string) {
 	return
 }
 
-func matchStatusSubscription(params WSParams, info eventInfo) bool {
-	if params.PipelineID != "" && info.pipelineID != "" && params.PipelineID != info.pipelineID {
+func matchStatusSubscription(sub *statusSubscription, info eventInfo) bool {
+	if sub == nil {
+		return false
+	}
+	params := sub.params
+	// 事件必须带流水线 ID；只有命名空间的旧事件无法区分同名流水线
+	if info.pipelineID == "" || params.PipelineID != info.pipelineID {
+		return false
+	}
+	if sub.pipelineRunID != "" && info.pipelineRunID != "" && sub.pipelineRunID != info.pipelineRunID {
 		return false
 	}
 
-	jobName := deriveJobName(params.PipelineID, params.JobID)
-	stepName := deriveStepName(params.JobID, params.StepRunID)
+	jobName := sub.jobName
+	if jobName == "" {
+		jobName = deriveJobName(params.PipelineID, params.JobID)
+	}
+	stepName := sub.stepName
+	if stepName == "" {
+		stepName = deriveStepName(params.JobID, params.StepRunID)
+	}
 
 	if info.jobName != "" && jobName != "" && info.jobName != jobName {
 		return false
