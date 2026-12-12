@@ -28,7 +28,7 @@ or a production machine. A missing capability is a failed check, never a reason
 to modify host security settings.
 
 The workflow compiles race-enabled test binaries as the unprivileged runner,
-reuses the existing Compose fixtures for synthetic MySQL/Redis/Kafka/MinIO, and
+reuses the existing Compose fixtures for synthetic MySQL/Redis/NATS/MinIO, and
 creates the fresh `arcentra_acceptance_containerd` schema. Dependency services
 publish only loopback ports and use a unique Compose project. The MinIO binary is
 built from the existing pinned official release source; it is never published.
@@ -88,7 +88,7 @@ opt-in or required data fails instead of skipping. The harness runs:
    `./internal/agent/sandboxexec`: adapter execution, durable ownership, active
    child-process exit/restart recovery, and exact owned-resource cleanup.
 3. `TestRealContainerJobAcceptance` in `./internal/agent/taskqueue`: actual
-   Process submission through Kafka, authenticated Agent status/log delivery,
+   Process submission through NATS JetStream, authenticated Agent status/log delivery,
    container execution, MySQL run state and S3 artifact content.
 
 The backend and whole-job tests run once, within their unchanged three- and

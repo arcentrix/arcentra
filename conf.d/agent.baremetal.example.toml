@@ -20,7 +20,7 @@ mode = "baremetal"
 id = ""
 name = "trusted-build-agent"
 interval = 30
-# Current Kafka worker is serial; 0 defaults to 1, values above 1 are rejected
+# Current NATS worker is serial; 0 defaults to 1, values above 1 are rejected
 maxConcurrentJobs = 1
 jobTimeout = 3600
 workspaceDir = "./data/workspaces"
@@ -42,18 +42,18 @@ enable = false
 env = "development"
 trusted = "true"
 
-[messageQueue.kafka]
-bootstrapServers = "127.0.0.1:9092"
-securityProtocol = "PLAINTEXT"
+[messageQueue.nats]
+# JetStream must be enabled on the server (nats-server -js)
+url = "nats://127.0.0.1:4222"
 
 [taskQueue]
 # Same JSON envelope as Control; json and sonic are wire-compatible
 messageFormat = "sonic"
 messageCodec = "sonic"
-provider = "kafka"
+provider = "nats"
 autoCommit = false
-sessionTimeout = 30000
-maxPollInterval = 7200000
+# seconds; running jobs are kept alive automatically, so this only bounds redelivery after a crash
+ackWait = 30
 delaySlotCount = 24
 delaySlotDuration = 3600
 

@@ -1,7 +1,7 @@
 # Actual application acceptance fixture
 
 `run_actual_app.py` runs the **built CLI, Control and Agent processes** against the
-disposable MySQL, Redis, Kafka and MinIO services in `compose.yml`. It then invokes
+disposable MySQL, Redis, NATS (JetStream) and MinIO services in `compose.yml`. It then invokes
 the frontend's two-phase actual-backend browser journey. No HTTP responses, broker
 messages, repository, object store, database tables or Agent records are mocked or
 seeded by this fixture.

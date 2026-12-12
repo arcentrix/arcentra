@@ -6,7 +6,7 @@ build guide. Never use the CI-only credentials or loopback repository in a real
 installation. No step here grants permission to change production credentials,
 network policy or privileges.
 
-1. Prepare your approved MySQL, Redis, Kafka and object-storage services, private
+1. Prepare your approved MySQL, Redis, NATS (JetStream enabled) and object-storage services, private
    Control/Agent configuration, verified TLS, and built Control, Agent, CLI and
    frontend versions. Put the existing **Linux Go 1.25.6**, Git, Python 3 and shell
    on the Agent PATH. Stop if a prerequisite is missing; this sample never installs
