@@ -84,7 +84,7 @@ Ordinary tests exercise actual Process admission using SQLite, a local Git
 repository, signed synthetic webhook events and manually invoked cron callbacks.
 They cover deterministic rejection, duplicate submissions and durable state
 conflicts. Hosted real-stack acceptance exercises the same webhook entry with
-its disposable MySQL, Kafka, authenticated Agent and S3-compatible service,
+its disposable MySQL, NATS JetStream, authenticated Agent and S3-compatible service,
 including competing admission/rejection and existing artifact/receipt checks.
 Actual hosted results are recorded for the exact reviewed commit in the delivery
 acceptance record; local skipped opt-in tests are not hosted acceptance evidence.

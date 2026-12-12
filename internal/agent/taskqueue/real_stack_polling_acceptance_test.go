@@ -188,7 +188,7 @@ type realStackPollingDownloads interface {
 	DownloadStream(context.Context, string) (io.ReadCloser, error)
 }
 
-// TestControllerWorkerPollingIntegration 以 SQLite、Kafka 协议模拟和内存对象存储快速验证相同验收场景
+// TestControllerWorkerPollingIntegration 以 SQLite、内嵌 NATS JetStream 和内存对象存储快速验证相同验收场景
 // 此测试不声称替代 TestRealStackAcceptance 的真实基础设施证据
 func TestControllerWorkerPollingIntegration(t *testing.T) {
 	f := newControllerWorkerFixture(t, false, controllerWorkerTLS(t))

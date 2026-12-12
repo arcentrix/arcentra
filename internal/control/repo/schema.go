@@ -45,7 +45,10 @@ func MigrateSchema(ctx context.Context, db *gorm.DB) error {
 	if err := inboxSchemaIndexes(ctx, db); err != nil {
 		return err
 	}
-	return seedAuthorization(ctx, db)
+	if err := seedAuthorization(ctx, db); err != nil {
+		return err
+	}
+	return seedDefaultSettings(ctx, db)
 }
 
 func schemaModels() []any {

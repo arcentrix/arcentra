@@ -47,7 +47,7 @@ HTTP / Trigger → service.PipelineService.Run()
 ## Agent 侧执行链路
 
 ```
-Kafka (nova topic) → agent.taskqueue.Worker
+NATS JetStream (nova topic) → agent.taskqueue.Worker
     ├── TaskTypeJobRun：
     │     ├── git clone（pkg/scm）
     │     ├── 下载上游产物（pkg/storage）
@@ -96,12 +96,12 @@ Step 状态镜像 Job，同时含 `WaitingApproval`、`Retrying`。
 | `HttpExecutor` | HTTP 出站 |
 | `UnifiedExecutor` | 顶层分发：根据 step 类型路由到上面三个 |
 
-所有 Executor 通过 `event_publisher` 向 Kafka 推 CloudEvents（`internal/shared/executor/publisher_kafka.go`）。
+所有 Executor 通过 `event_publisher` 向 NATS JetStream 推 CloudEvents（`internal/shared/executor/publisher_nats.go`）。
 
 ## 任务队列：Nova
 
 - 代码：`pkg/nova/`
-- 后端：Kafka（topic 按 `nova.topic_prefix` 分配）
+- 后端：NATS JetStream（topic 按 `nova.topic_prefix` 分配，映射为 subject `<subjectPrefix>.<topic>`）
 - 支持：时间轮（延迟 / 定时）、优先级队列、批量聚合
 - 任务类型：
   - `TaskTypeJobRun`
@@ -131,7 +131,7 @@ DSL 实现：`internal/shared/dsl/`，支持表达式 / 变量替换 / `${{ ... 
 | 用途 | 协议 | 定义 |
 |------|------|------|
 | Agent 注册 / 心跳 | gRPC | `api/agent/v1/*.proto` |
-| 任务派发 | Kafka（nova） | `pkg/nova/` |
+| 任务派发 | NATS JetStream（nova） | `pkg/nova/` |
 | 状态回流 | gRPC stream | `api/agent/v1/*.proto` |
 | 日志流 | gRPC stream | `api/stream/v1/*.proto` + `pkg/logstream` |
 | 步骤运行 | gRPC | `api/steprun/v1/*.proto` |
@@ -149,7 +149,7 @@ DSL 实现：`internal/shared/dsl/`，支持表达式 / 变量替换 / `${{ ... 
 ## 设计目标
 
 - **可恢复**：控制平面重启后从 DB 恢复活跃 Run，Coordinator 重建；Agent 重启后从 outbox 重放未发送事件
-- **可观测**：所有状态迁移有日志 + metric + trace；CloudEvents 同步推 Kafka 供外部消费
+- **可观测**：所有状态迁移有日志 + metric + trace；CloudEvents 同步推 NATS JetStream 供外部消费
 - **可扩展**：插件机制（`pkg/plugin`）、Storage 抽象（`pkg/storage`）、通知通道（`internal/shared/notify`）均接口化
 - **多租户**：组织 / 团队 / 项目 RBAC 在 `internal/control/authz/`
 

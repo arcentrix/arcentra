@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -29,14 +30,15 @@ import (
 	artifactutil "github.com/arcentrix/arcentra/pkg/artifact"
 	"github.com/arcentrix/arcentra/pkg/id"
 	"github.com/arcentrix/arcentra/pkg/logstream"
-	kafkaconfig "github.com/arcentrix/arcentra/pkg/mq/kafka"
+	mqnats "github.com/arcentrix/arcentra/pkg/mq/nats"
 	"github.com/arcentrix/arcentra/pkg/nova"
 	taskpayload "github.com/arcentrix/arcentra/pkg/taskqueue"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/bytedance/sonic"
-	ckafka "github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	mysqldriver "github.com/go-sql-driver/mysql"
+	natsgo "github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -47,7 +49,7 @@ import (
 )
 
 type realStackSettings struct {
-	dsn, brokers, endpoint, accessKey, secretKey string
+	dsn, natsURL, endpoint, accessKey, secretKey string
 }
 
 func realStackEnvironment(getenv func(string) string) (*realStackSettings, error) {
@@ -64,7 +66,7 @@ func realStackEnvironment(getenv func(string) string) (*realStackSettings, error
 	settings := &realStackSettings{}
 	for name, destination := range map[string]*string{
 		"ARCENTRA_TEST_MYSQL_DSN":     &settings.dsn,
-		"ARCENTRA_TEST_KAFKA_BROKERS": &settings.brokers,
+		"ARCENTRA_TEST_NATS_URL":      &settings.natsURL,
 		"ARCENTRA_TEST_S3_ENDPOINT":   &settings.endpoint,
 		"ARCENTRA_TEST_S3_ACCESS_KEY": &settings.accessKey,
 		"ARCENTRA_TEST_S3_SECRET_KEY": &settings.secretKey,
@@ -91,7 +93,7 @@ func TestRealStackAcceptanceGate(t *testing.T) {
 		{name: "invalid_required_flag_fails", env: map[string]string{"ARCENTRA_REQUIRE_REAL_STACK": "true"}, wantError: true},
 		{name: "complete_opt_in_enables", env: map[string]string{
 			"ARCENTRA_REAL_STACK": "1", "ARCENTRA_REQUIRE_REAL_STACK": "1",
-			"ARCENTRA_TEST_MYSQL_DSN": "synthetic-dsn", "ARCENTRA_TEST_KAFKA_BROKERS": "127.0.0.1:19092",
+			"ARCENTRA_TEST_MYSQL_DSN": "synthetic-dsn", "ARCENTRA_TEST_NATS_URL": "nats://127.0.0.1:14222",
 			"ARCENTRA_TEST_S3_ENDPOINT": "http://127.0.0.1:19000", "ARCENTRA_TEST_S3_ACCESS_KEY": "synthetic-key", "ARCENTRA_TEST_S3_SECRET_KEY": "synthetic-secret",
 		}, wantEnabled: true},
 	} {
@@ -104,9 +106,9 @@ func TestRealStackAcceptanceGate(t *testing.T) {
 	}
 }
 
-// TestRealStackAcceptance 验收真实 MySQL、Kafka、S3 与经认证 TLS gRPC 的完整作业闭环
+// TestRealStackAcceptance 验收真实 MySQL、NATS JetStream、S3 与经认证 TLS gRPC 的完整作业闭环
 // 仅显式 opt-in 运行；专用 CI 同时设置 ARCENTRA_REQUIRE_REAL_STACK=1 防止误跳过
-// 使用独占的临时 Kafka 和 MySQL schema；全局 Agent 存储/鉴权配置禁止并行运行
+// 使用独占的临时 JetStream 流和 MySQL schema；全局 Agent 存储/鉴权配置禁止并行运行
 func TestRealStackAcceptance(t *testing.T) {
 	settings, err := realStackEnvironment(os.Getenv)
 	if err != nil {
@@ -122,21 +124,16 @@ func TestRealStackAcceptance(t *testing.T) {
 	defer cancel()
 	db := realStackDatabase(t, setupCtx, settings.dsn)
 	objectStore, storageConfig, reference := realStackStorage(t, setupCtx, settings)
-	for _, address := range strings.Split(settings.brokers, ",") {
-		realStackLoopback(t, strings.TrimSpace(address), "Kafka")
-	}
-	publisher, err := executor.NewReliableKafkaLogPublisher(kafkaconfig.Config{BootstrapServers: settings.brokers, SecurityProtocol: "PLAINTEXT"}, "real-stack-"+id.GetUild(), logstream.SpoolConfig{Directory: filepath.Join(t.TempDir(), "logs"), MaxDiskUsageMB: 8}, "")
+	natsConf := realStackNATS(t, settings.natsURL)
+	publisher, err := executor.NewReliableNATSLogPublisher(natsConf, "real-stack-"+id.GetUild(), logstream.SpoolConfig{Directory: filepath.Join(t.TempDir(), "logs"), MaxDiskUsageMB: 8}, "")
 	if err != nil {
-		t.Fatalf("create real Kafka log publisher: %v", err)
+		t.Fatalf("create real NATS log publisher: %v", err)
 	}
 	t.Cleanup(publisher.Close)
 	options := controllerWorkerTLS(t)
 	options.backend = &controllerWorkerBackend{
-		db: db, brokers: settings.brokers, store: objectStore, storageConfig: storageConfig,
+		db: db, nats: natsConf, store: objectStore, storageConfig: storageConfig,
 		reference: reference, logPublisher: publisher,
-		prepareTopics: func(t *testing.T, ctx context.Context, agentID string) {
-			realStackTopics(t, ctx, settings.brokers, agentID)
-		},
 		authentication: realStackAuthentication,
 	}
 	var f *controllerWorkerFixture
@@ -149,12 +146,12 @@ func TestRealStackAcceptance(t *testing.T) {
 	if f.store != nil || f.db.Dialector.Name() != "mysql" || !f.client.ControllerAuthenticated() {
 		t.Fatal("acceptance fixture did not use the required real backends and trusted TLS")
 	}
-	streamService := controlservice.NewStreamService(nil, db, controlservice.KafkaSettings{BootstrapServers: settings.brokers, SecurityProtocol: "PLAINTEXT"})
+	streamService := controlservice.NewStreamService(nil, db, natsConf)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := streamService.Close(ctx); err != nil {
-			t.Errorf("close production Kafka log consumer: %v", err)
+			t.Errorf("close production NATS log consumer: %v", err)
 		}
 	})
 	realStackRejectInvalidToken(t, f)
@@ -251,10 +248,10 @@ func TestRealStackAcceptance(t *testing.T) {
 		t.Fatalf("committed terminal ACK loss did not replay identically: lost=%d job=%d step=%d", lostACKs, jobReplays, stepReplays)
 	}
 	if len(duplicate.Payload) == 0 {
-		t.Fatal("missing original Process-produced Kafka payload")
+		t.Fatal("missing original Process-produced NATS payload")
 	}
 	if _, err := f.producer.Enqueue(&duplicate, nova.Queue(taskpayload.AgentQueue(f.conf.Agent.ID))); err != nil {
-		t.Fatalf("redeliver original task through real Kafka: %v", err)
+		t.Fatalf("redeliver original task through real NATS: %v", err)
 	}
 	// 后续任务完成和 offset 前进证明重复消息被处理，不能靠 sleep 猜测
 	failed := f.submit(&spec.Job{Name: "expected-failure", Steps: []*spec.Step{controllerWorkerShell("fail", "printf x >> executions; printf 'acceptance-expected-failure\\n' >&2; exit 7")}})
@@ -299,7 +296,7 @@ func TestRealStackAcceptance(t *testing.T) {
 	})
 	realStackAssertPolling(t, f, objectStore, reference)
 	controllerWorkerAssertEnvironment(t, f, objectStore, reference)
-	t.Log("real-stack accepted: MySQL migration, real Kafka dispatch/log persistence, authenticated TLS gRPC, S3 artifact DAG, success/failure terminal replay and duplicate suppression")
+	t.Log("real-stack accepted: MySQL migration, real NATS dispatch/log persistence, authenticated TLS gRPC, S3 artifact DAG, success/failure terminal replay and duplicate suppression")
 }
 
 func realStackLoopback(t *testing.T, address, service string) {
@@ -474,53 +471,38 @@ func realStackStorage(t *testing.T, ctx context.Context, cfg *realStackSettings)
 	return store, &model.StorageConfig{StorageID: storageID, StorageType: storage.S3, IsEnabled: 1, Config: encoded}, taskpayload.ArtifactReference{StorageID: storageID, Fingerprint: artifactutil.StorageFingerprint(storage.S3, config.Endpoint, config.Bucket, config.Region, config.BasePath, false)}
 }
 
-func realStackTopics(t *testing.T, ctx context.Context, brokers, agentID string) {
+// realStackNATS 校验真实 NATS 地址只指向本机，并为本次验收创建独占的 JetStream 流
+// JetStream 无需预建主题；流在首次连接时创建，验收结束后删除
+func realStackNATS(t *testing.T, rawURL string) mqnats.Config {
 	t.Helper()
-	admin, err := ckafka.NewAdminClient(&ckafka.ConfigMap{"bootstrap.servers": brokers, "socket.timeout.ms": 5000})
-	if err != nil {
-		t.Fatalf("create real Kafka admin: %v", err)
-	}
-	defer admin.Close()
-	var topics []ckafka.TopicSpecification
-	var names []string
-	for _, prefix := range []string{taskpayload.AgentTopicPrefix(agentID), taskpayload.AgentControlTopicPrefix(agentID)} {
-		for _, suffix := range []string{"_PRIORITY_NORMAL", "_PRIORITY_HIGH", "_PRIORITY_LOW", "_TASKS_DELAY_0"} {
-			name := strings.ToUpper(prefix + suffix)
-			names = append(names, name)
-			topics = append(topics, ckafka.TopicSpecification{Topic: name, NumPartitions: 1, ReplicationFactor: 1})
+	for _, address := range strings.Split(rawURL, ",") {
+		parsed, err := url.Parse(strings.TrimSpace(address))
+		if err != nil || parsed.Scheme != "nats" || parsed.User != nil {
+			t.Fatal("NATS acceptance endpoint must be a nats://host:port URL without embedded credentials")
 		}
+		realStackLoopback(t, parsed.Host, "NATS")
 	}
-	topics = append(topics, ckafka.TopicSpecification{Topic: "BUILD_LOGS", NumPartitions: 1, ReplicationFactor: 1})
-	createCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	results, err := admin.CreateTopics(createCtx, topics, ckafka.SetAdminOperationTimeout(15*time.Second))
-	if err != nil || len(results) != len(topics) {
-		t.Fatalf("real Kafka topic creation failed (check advertised.listeners): results=%d error=%v", len(results), err)
-	}
-	for _, result := range results {
-		if result.Error.Code() != ckafka.ErrNoError && !(result.Topic == "BUILD_LOGS" && result.Error.Code() == ckafka.ErrTopicAlreadyExists) {
-			t.Fatalf("create real Kafka topic %s: %v", result.Topic, result.Error)
-		}
-	}
+	suffix := strings.ToLower(id.GetUild())
+	conf := mqnats.Config{URL: rawURL, Stream: mqnats.StreamConfig{Name: "ARCENTRA_ACCEPTANCE_" + strings.ToUpper(suffix), SubjectPrefix: "arcentra_acceptance_" + suffix, MaxAgeHours: 1}}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		cleanupAdmin, err := ckafka.NewAdminClient(&ckafka.ConfigMap{"bootstrap.servers": brokers, "socket.timeout.ms": 5000})
+		nc, err := natsgo.Connect(rawURL)
 		if err != nil {
-			t.Errorf("create Kafka cleanup admin: %v", err)
+			t.Errorf("connect NATS for acceptance cleanup: %v", err)
 			return
 		}
-		defer cleanupAdmin.Close()
-		results, err := cleanupAdmin.DeleteTopics(ctx, names, ckafka.SetAdminOperationTimeout(10*time.Second))
+		defer nc.Close()
+		js, err := jetstream.New(nc)
 		if err != nil {
-			t.Errorf("delete acceptance Kafka topics: %v", err)
+			t.Errorf("create JetStream cleanup context: %v", err)
+			return
 		}
-		for _, result := range results {
-			if result.Error.Code() != ckafka.ErrNoError {
-				t.Errorf("delete acceptance Kafka topic %s: %v", result.Topic, result.Error)
-			}
+		if err := js.DeleteStream(ctx, conf.Stream.Name); err != nil && !errors.Is(err, jetstream.ErrStreamNotFound) {
+			t.Errorf("delete acceptance JetStream stream %s: %v", conf.Stream.Name, err)
 		}
 	})
+	return conf
 }
 
 func realStackAuthentication(t *testing.T, ctx context.Context, repos *repo.Repositories, agentID string) (string, grpc.UnaryServerInterceptor) {
@@ -557,7 +539,7 @@ func realStackRejectInvalidToken(t *testing.T, f *controllerWorkerFixture) {
 func realStackAssertOnce(t *testing.T, f *controllerWorkerFixture, runID, jobID string) {
 	t.Helper()
 	if got := artifactTestRead(t, filepath.Join(f.conf.Agent.WorkspaceDir, runID, jobID), "executions"); got != "x" {
-		t.Fatalf("real Kafka redelivery repeated or lost shell command: %q", got)
+		t.Fatalf("real NATS redelivery repeated or lost shell command: %q", got)
 	}
 }
 
@@ -567,7 +549,7 @@ func realStackWaitLogs(t *testing.T, f *controllerWorkerFixture, steps []model.S
 	for _, step := range steps {
 		stepIDs = append(stepIDs, step.StepRunID)
 	}
-	f.wait("production Kafka log consumer persists stdout/stderr in MySQL", func() bool {
+	f.wait("production NATS log consumer persists stdout/stderr in MySQL", func() bool {
 		rows, err := f.repos.Log.ListByStepRunIDs(f.ctx, stepIDs, 0, 1000)
 		if err != nil {
 			t.Fatal(err)

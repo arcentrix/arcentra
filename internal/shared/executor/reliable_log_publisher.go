@@ -8,18 +8,18 @@ import (
 
 	"github.com/arcentrix/arcentra/pkg/log"
 	"github.com/arcentrix/arcentra/pkg/logstream"
-	"github.com/arcentrix/arcentra/pkg/mq/kafka"
+	mqnats "github.com/arcentrix/arcentra/pkg/mq/nats"
 )
 
-// ReliableKafkaLogPublisher 先同步落盘，再重试发送至 Kafka；确认前保留本地记录。
-type ReliableKafkaLogPublisher struct {
+// ReliableNATSLogPublisher 先同步落盘，再重试发送至 NATS JetStream；确认前保留本地记录
+type ReliableNATSLogPublisher struct {
 	*DurableLogPublisher
-	transport *KafkaLogPublisher
+	transport *NATSLogPublisher
 	once      sync.Once
 }
 
-// NewReliableKafkaLogPublisher 创建进程独占的日志队列，启动时重放旧记录。
-func NewReliableKafkaLogPublisher(cfg kafka.Config, clientID string, spool logstream.SpoolConfig, defaultDir string) (*ReliableKafkaLogPublisher, error) {
+// NewReliableNATSLogPublisher 创建进程独占的日志队列，启动时重放旧记录
+func NewReliableNATSLogPublisher(cfg mqnats.Config, clientID string, spool logstream.SpoolConfig, defaultDir string) (*ReliableNATSLogPublisher, error) {
 	if spool.Directory == "" {
 		spool.Directory = defaultDir
 	}
@@ -29,9 +29,8 @@ func NewReliableKafkaLogPublisher(cfg kafka.Config, clientID string, spool logst
 	if spool.MaxDiskUsageMB < 1 || spool.MaxDiskUsageMB > 1024*1024 {
 		return nil, fmt.Errorf("log spool maxDiskUsageMB must be between 1 and 1048576")
 	}
-	// 日志持久化必须等待 broker 确认；禁止 acks=0 绕过确认语义。
-	cfg.Acks = "all"
-	transport, err := NewKafkaLogPublisher(cfg, clientID)
+	// JetStream 发布总是等待服务器持久化确认后才返回
+	transport, err := NewNATSLogPublisher(cfg, clientID)
 	if err != nil {
 		return nil, err
 	}
@@ -47,11 +46,11 @@ func NewReliableKafkaLogPublisher(cfg kafka.Config, clientID string, spool logst
 		transport.Close()
 		return nil, err
 	}
-	return &ReliableKafkaLogPublisher{DurableLogPublisher: durable, transport: transport}, nil
+	return &ReliableNATSLogPublisher{DurableLogPublisher: durable, transport: transport}, nil
 }
 
 // Close 停止重放并保留未确认记录供下次启动继续发送。
-func (p *ReliableKafkaLogPublisher) Close() {
+func (p *ReliableNATSLogPublisher) Close() {
 	if p == nil {
 		return
 	}

@@ -26,7 +26,7 @@ builds:
     main: ./cmd/arcentra
     binary: arcentra
     env:
-      # NOTE: arcentra uses kafka (confluent-kafka-go) in the codebase; keep CGO enabled.
+      # NOTE: the sqlite driver (mattn/go-sqlite3) needs cgo; keep CGO enabled.
       - CGO_ENABLED=1
     flags:
       - -trimpath

@@ -15,13 +15,13 @@
 package config
 
 import (
-	"github.com/arcentrix/arcentra/internal/control/service"
 	"github.com/arcentrix/arcentra/internal/shared/grpc"
 	"github.com/arcentrix/arcentra/pkg/cache"
 	"github.com/arcentrix/arcentra/pkg/database"
 	"github.com/arcentrix/arcentra/pkg/http"
 	"github.com/arcentrix/arcentra/pkg/log"
 	"github.com/arcentrix/arcentra/pkg/metrics"
+	mqnats "github.com/arcentrix/arcentra/pkg/mq/nats"
 	"github.com/arcentrix/arcentra/pkg/pprof"
 	"github.com/arcentrix/arcentra/pkg/taskqueue"
 	"github.com/google/wire"
@@ -37,7 +37,7 @@ var ProviderSet = wire.NewSet(
 	ProvideRedisConfig,
 	ProvideMetricsConfig,
 	ProvidePprofConfig,
-	ProvideKafkaSettings,
+	ProvideMessageQueueSettings,
 	ProvideOfflineRuntimePolicy,
 )
 
@@ -87,26 +87,12 @@ func ProvidePprofConfig(appConf *AppConfig) pprof.Config {
 	return pprofConfig
 }
 
-// ProvideKafkaSettings provides Kafka settings for log consumption.
-func ProvideKafkaSettings(appConf *AppConfig) service.KafkaSettings {
+// ProvideMessageQueueSettings 提供构建日志与事件消费使用的 NATS 配置
+func ProvideMessageQueueSettings(appConf *AppConfig) mqnats.Config {
 	if appConf == nil {
-		return service.KafkaSettings{}
+		return mqnats.Config{}
 	}
-	return service.KafkaSettings{
-		BootstrapServers: appConf.MessageQueue.Kafka.BootstrapServers,
-		SecurityProtocol: appConf.MessageQueue.Kafka.SecurityProtocol,
-		Sasl: service.SaslSettings{
-			Mechanism: appConf.MessageQueue.Kafka.Sasl.Mechanism,
-			Username:  appConf.MessageQueue.Kafka.Sasl.Username,
-			Password:  appConf.MessageQueue.Kafka.Sasl.Password,
-		},
-		Ssl: service.SslSettings{
-			CaFile:   appConf.MessageQueue.Kafka.Ssl.CaFile,
-			CertFile: appConf.MessageQueue.Kafka.Ssl.CertFile,
-			KeyFile:  appConf.MessageQueue.Kafka.Ssl.KeyFile,
-			Password: appConf.MessageQueue.Kafka.Ssl.Password,
-		},
-	}
+	return appConf.MessageQueue.NATS
 }
 
 // ProvideOfflineRuntimePolicy 从可信启动配置构造独立的运行时策略，缺省保持关闭

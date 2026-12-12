@@ -8,10 +8,10 @@
 - 本机 MySQL 8：先建库和账号，例如
   `CREATE DATABASE arcentra CHARACTER SET utf8mb4; CREATE USER 'arcentra'@'127.0.0.1' IDENTIFIED BY 'arcentra_dev'; GRANT ALL ON arcentra.* TO 'arcentra'@'127.0.0.1';`
 - 本机 Redis（默认 `127.0.0.1:6379`）
-- 不需要 Kafka，生成的配置会关闭它
+- 本机 NATS 服务器并开启 JetStream（默认 `nats://127.0.0.1:4222`），例如 `nats-server -js -sd .dev/nats`；可用 `ARCENTRA_DEV_NATS_URL` 指定其他地址，设为 `off` 时生成的配置会关闭 NATS，控制面只在本地执行流水线
 
 ```bash
-scripts/dev/local.sh setup   # 生成代码、编译、生成 .dev/config.toml、迁移、创建管理员
+scripts/dev/local.sh setup   # 生成代码、编译、生成 .dev/config.toml、迁移、生成 agent 签名密钥、创建管理员
 scripts/dev/local.sh start   # 前台启动控制面
 ```
 

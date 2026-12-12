@@ -277,9 +277,10 @@ func TestAcceptanceWorkerDeliveryAttachmentRequiresFlags(t *testing.T) {
 	}
 }
 
-// Instrumentation coverage only: the existing fixture uses MockCluster, SQLite
-// and a bare-metal worker. It is not real-container or failed-step acceptance.
-func TestAcceptanceWorkerObservationStartWorkerMockKafka(t *testing.T) {
+// Instrumentation coverage only: the existing fixture uses an embedded NATS
+// JetStream server, SQLite and a bare-metal worker. It is not real-container or
+// failed-step acceptance.
+func TestAcceptanceWorkerObservationStartWorkerEmbeddedNATS(t *testing.T) {
 	observer := &workerDeliveryObserver{targetName: "observed"}
 	options := controllerWorkerTLS(t)
 	options.startWorker = func(ctx context.Context, conf *config.AgentConfig, client *agentgrpc.ClientWrapper, manager *executor.Manager) (nova.TaskQueue, error) {

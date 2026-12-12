@@ -6,6 +6,7 @@ package taskqueue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -96,7 +98,8 @@ func TestSourceGitCancellationStopsLocalHelperChildren(t *testing.T) {
 		stopped := false
 		for time.Now().Before(deadline) {
 			body, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-			if os.IsNotExist(err) {
+			// 进程退出过程中读 /proc 可能返回 ESRCH 而不是 ENOENT，两者都表示已结束
+			if os.IsNotExist(err) || errors.Is(err, syscall.ESRCH) {
 				stopped = true
 				break
 			}

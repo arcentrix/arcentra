@@ -13,12 +13,12 @@ import (
 
 // initLogPublisher 使用进程级队列，启动即恢复历史日志，不依赖新 Run 的触发。
 func (e *Process) initLogPublisher() {
-	if e.appConf == nil || e.appConf.MessageQueue.Kafka.BootstrapServers == "" {
+	if e.appConf == nil || !e.appConf.MessageQueue.NATS.Enabled() {
 		return
 	}
-	publisher, err := executor.NewReliableKafkaLogPublisher(e.appConf.MessageQueue.Kafka, "arcentra-control-logs", e.appConf.LogSpool, "./data/build-log-spool/control")
+	publisher, err := executor.NewReliableNATSLogPublisher(e.appConf.MessageQueue.NATS, "arcentra-control-logs", e.appConf.LogSpool, "./data/build-log-spool/control")
 	if err != nil {
-		e.logInitErr = taskqueue.WrapStartupError("create control Kafka log publisher", err)
+		e.logInitErr = taskqueue.WrapStartupError("create control NATS log publisher", err)
 		return
 	}
 	e.logPublisher = publisher
@@ -27,9 +27,9 @@ func (e *Process) initLogPublisher() {
 	}
 }
 
-// initLocalLogPublisher 通过共享聚合器将无 Kafka 本地执行日志直接持久化。
+// initLocalLogPublisher 通过共享聚合器将无 NATS 本地执行日志直接持久化
 func (e *Process) initLocalLogPublisher(aggregator *service.LogAggregator) {
-	if e.appConf == nil || e.appConf.MessageQueue.Kafka.BootstrapServers != "" {
+	if e.appConf == nil || e.appConf.MessageQueue.NATS.Enabled() {
 		return
 	}
 	if aggregator == nil {

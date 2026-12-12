@@ -27,7 +27,7 @@ Install Go at the version required by `go.mod` for development. The runtime need
 
 ## Supported capacity and step types
 
-The Kafka worker executes one job at a time to preserve message acknowledgment order. Set `agent.maxConcurrentJobs = 1`; an omitted/zero value means effective capacity 1. Negative values and values above 1 are rejected at startup and registration, and the Agent advertises only capacity 1. `job.concurrency` is rejected by production pipeline validation because named cross-job/cross-run locking is not implemented.
+The NATS JetStream worker executes one job at a time and acknowledges each message only after it has been handled. Set `agent.maxConcurrentJobs = 1`; an omitted/zero value means effective capacity 1. Negative values and values above 1 are rejected at startup and registration, and the Agent advertises only capacity 1. `job.concurrency` is rejected by production pipeline validation because named cross-job/cross-run locking is not implemented.
 
 Baremetal Agent jobs accept explicit `shell` or `builtin:shell` steps (actions: omitted, `run`, `script`, `command`), `builtin:artifacts` (`upload` or `download` in a whole-job task), and `http` (action omitted or `request`). Shell steps require a nonempty `run`, `script`, `command` or `commands` argument. HTTP steps require an absolute HTTP(S) `url` without embedded credentials and run through the existing HTTP executor on the trusted Agent host. An HTTP step's `run` argument is never interpreted as a shell command.
 
@@ -36,7 +36,7 @@ Unknown native plugin names and version-qualified plugin names are rejected befo
 ## Startup and delivery
 
 1. Connect and register over gRPC. Dynamic registration updates the active client bearer token.
-2. Initialize the registered agent's WAL outbox and Kafka build-log publisher.
+2. Initialize the registered agent's WAL outbox and NATS JetStream build-log publisher.
 3. Subscribe to the agent-specific work topics and a separate agent-specific cancellation topic. The cancellation consumer remains available while a shell job occupies the work consumer.
 4. Claim a queued job and each step through authenticated status RPCs before execution. A process-local UUID is attached to every status report; if a committed claim response is lost, only the same attempt may confirm that claim and continue. Rejected, stale, and completed claims never execute commands.
 5. Execute sequential steps in the same run-specific agent workspace. Job and step deadlines, environment overrides, `continueOnError`, and boolean `when` expressions are honored. Conditions can access `env`, `variables`, `job.name`, and `step.name`.
@@ -123,6 +123,6 @@ The suite covers:
 - Terminal-status retry without repeated shell side effects or artifact transfers, including skipped steps and temporary successful-step report failures
 - Lost job/step claim responses after a real database commit, same-attempt retry, different-attempt rejection, and completed-run replay prevention
 - Run/job-isolated artifact uploads, nested/glob downloads, streaming SDK transports for all five providers, symlink/traversal rejection, cancellation, and atomic replacement
-- Two agents consuming isolated Kafka queues and cancellation delivered while a job is running, using librdkafka's local wire-protocol mock broker
+- Two agents consuming isolated NATS JetStream queues and cancellation delivered while a job is running, using an embedded JetStream-enabled NATS server
 
-The Kafka test is skipped only with `go test -short`. It fails on broker setup errors or timeouts. These tests do not replace a deployed Kafka/MySQL/container smoke test.
+The NATS test is skipped only with `go test -short`. It fails on server setup errors or timeouts. These tests do not replace a deployed NATS/MySQL/container smoke test.

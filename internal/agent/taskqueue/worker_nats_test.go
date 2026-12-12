@@ -15,35 +15,22 @@ import (
 	"github.com/arcentrix/arcentra/internal/control/process"
 	"github.com/arcentrix/arcentra/internal/shared/executor"
 	agentgrpc "github.com/arcentrix/arcentra/internal/shared/grpc"
-	kafkaconfig "github.com/arcentrix/arcentra/pkg/mq/kafka"
 	"github.com/arcentrix/arcentra/pkg/nova"
 	taskpayload "github.com/arcentrix/arcentra/pkg/taskqueue"
 	"github.com/bytedance/sonic"
-	ckafka "github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"google.golang.org/grpc"
 )
 
-func TestKafkaAgentRoutingAndCancellation(t *testing.T) {
+func TestNATSAgentRoutingAndCancellation(t *testing.T) {
 	if testing.Short() {
-		t.Skip("Kafka wire-protocol integration test")
+		t.Skip("NATS JetStream integration test")
 	}
-	cluster, err := ckafka.NewMockCluster(1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(cluster.Close)
+	natsConf := startTestNATSServer(t)
 	prefix := fmt.Sprintf("wire-%d", time.Now().UnixNano())
 	agents := []string{prefix + "-a", prefix + "-b"}
 	root := t.TempDir()
 	for _, id := range agents {
-		for _, topicPrefix := range []string{taskpayload.AgentTopicPrefix(id), taskpayload.AgentControlTopicPrefix(id)} {
-			for _, suffix := range []string{"_PRIORITY_NORMAL", "_PRIORITY_HIGH", "_PRIORITY_LOW", "_TASKS_DELAY_0"} {
-				if err := cluster.CreateTopic(topicPrefix+suffix, 1, 1); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-		conf := &config.AgentConfig{Grpc: config.GrpcConfig{ServerAddr: "terminal-test.invalid:9090"}, Agent: config.AgentInfo{ID: id, Mode: "baremetal", WorkspaceDir: filepath.Join(root, id), JobTimeout: 60}, MessageQueue: config.MqConfig{Kafka: kafkaconfig.Config{BootstrapServers: cluster.BootstrapServers(), SecurityProtocol: "PLAINTEXT"}}, TaskQueue: nova.TaskQueueConfig{MessageFormat: "json", MessageCodec: "json", DelaySlotCount: 1, DelaySlotDuration: 3600, SessionTimeout: 6000, MaxPollInterval: 120000}}
+		conf := &config.AgentConfig{Grpc: config.GrpcConfig{ServerAddr: "terminal-test.invalid:9090"}, Agent: config.AgentInfo{ID: id, Mode: "baremetal", WorkspaceDir: filepath.Join(root, id), JobTimeout: 60}, MessageQueue: config.MqConfig{NATS: natsConf}, TaskQueue: nova.TaskQueueConfig{MessageFormat: "json", MessageCodec: "json", DelaySlotCount: 1, DelaySlotDuration: 3600, AckWait: 6}}
 		manager := executor.NewExecutorManager()
 		manager.Register(executor.NewShellExecutor())
 		queue, err := StartWorker(context.Background(), conf, &agentgrpc.ClientWrapper{AgentClient: &acceptTerminalClient{}}, manager)
@@ -56,9 +43,9 @@ func TestKafkaAgentRoutingAndCancellation(t *testing.T) {
 			}
 		})
 	}
-	// 生产端与消费者通过真实 Kafka 协议交互，MockCluster 不替换队列实现
+	// 生产端与消费者通过内嵌 JetStream 服务器交互，不替换队列实现
 	producer, err := process.ProvideTaskQueueProducer(&controlconfig.AppConfig{
-		MessageQueue: controlconfig.MessageQueueConfig{Kafka: kafkaconfig.Config{BootstrapServers: cluster.BootstrapServers(), SecurityProtocol: "PLAINTEXT"}},
+		MessageQueue: controlconfig.MessageQueueConfig{NATS: natsConf},
 		TaskQueue:    nova.TaskQueueConfig{MessageFormat: "sonic", MessageCodec: "sonic"},
 	}, nil)
 	if err != nil {
@@ -106,7 +93,7 @@ func TestKafkaAgentRoutingAndCancellation(t *testing.T) {
 	}
 }
 
-// acceptTerminalClient 保持 Kafka 集成测试的上报确认线程安全
+// acceptTerminalClient 保持 NATS 集成测试的上报确认线程安全
 type acceptTerminalClient struct{ agentv1.AgentServiceClient }
 
 func (*acceptTerminalClient) ReportJobRunStatus(context.Context, *agentv1.ReportJobRunStatusRequest, ...grpc.CallOption) (*agentv1.ReportJobRunStatusResponse, error) {

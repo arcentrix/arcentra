@@ -30,7 +30,7 @@ import (
 	"github.com/arcentrix/arcentra/internal/control/repo"
 	"github.com/arcentrix/arcentra/pkg/log"
 	"github.com/arcentrix/arcentra/pkg/logstream"
-	"github.com/arcentrix/arcentra/pkg/mq/kafka"
+	mqnats "github.com/arcentrix/arcentra/pkg/mq/nats"
 	"github.com/arcentrix/arcentra/pkg/safe"
 	"github.com/bytedance/sonic"
 	"github.com/redis/go-redis/v9"
@@ -44,11 +44,11 @@ type StreamServiceImpl struct {
 	logAggregator     *LogAggregator
 	redis             *redis.Client
 	mysql             *gorm.DB
-	logConsumer       *kafka.Consumer
+	logConsumer       *mqnats.Consumer
 	logCancel         context.CancelFunc
 	logDone           chan struct{}
 	ownsLogAggregator bool
-	kafkaCfg          KafkaSettings
+	natsCfg           mqnats.Config
 }
 
 const (
@@ -57,28 +57,8 @@ const (
 	streamClientID      = "arcentra-stream"
 )
 
-type KafkaSettings struct {
-	BootstrapServers string
-	SecurityProtocol string
-	Sasl             SaslSettings
-	Ssl              SslSettings
-}
-
-type SaslSettings struct {
-	Mechanism string
-	Username  string
-	Password  string
-}
-
-type SslSettings struct {
-	CaFile   string
-	CertFile string
-	KeyFile  string
-	Password string
-}
-
 // NewStreamService 创建Stream服务实例
-func NewStreamService(redis *redis.Client, mysql *gorm.DB, kafkaSettings KafkaSettings, aggregators ...*LogAggregator) *StreamServiceImpl {
+func NewStreamService(redis *redis.Client, mysql *gorm.DB, natsCfg mqnats.Config, aggregators ...*LogAggregator) *StreamServiceImpl {
 	var aggregator *LogAggregator
 	if len(aggregators) > 0 {
 		aggregator = aggregators[0]
@@ -95,40 +75,25 @@ func NewStreamService(redis *redis.Client, mysql *gorm.DB, kafkaSettings KafkaSe
 		logDone:           make(chan struct{}),
 		redis:             redis,
 		mysql:             mysql,
-		kafkaCfg:          kafkaSettings,
+		natsCfg:           natsCfg,
 	}
-	service.startKafkaLogConsumer(consumerCtx, kafkaSettings)
+	service.startLogConsumer(consumerCtx, natsCfg)
 	return service
 }
 
-func (s *StreamServiceImpl) startKafkaLogConsumer(ctx context.Context, cfg KafkaSettings) {
-	if cfg.BootstrapServers == "" {
+func (s *StreamServiceImpl) startLogConsumer(ctx context.Context, cfg mqnats.Config) {
+	if !cfg.Enabled() {
 		close(s.logDone)
 		return
 	}
 
-	clientOptions := []kafka.Option{
-		kafka.WithSecurityProtocol(cfg.SecurityProtocol),
-		kafka.WithSaslMechanism(cfg.Sasl.Mechanism),
-		kafka.WithSaslUsername(cfg.Sasl.Username),
-		kafka.WithSaslPassword(cfg.Sasl.Password),
-		kafka.WithSslCaFile(cfg.Ssl.CaFile),
-		kafka.WithSslCertFile(cfg.Ssl.CertFile),
-		kafka.WithSslKeyFile(cfg.Ssl.KeyFile),
-		kafka.WithSslPassword(cfg.Ssl.Password),
-	}
-
-	consumer, err := kafka.NewConsumer(
-		cfg.BootstrapServers,
-		"BUILD_LOGS",
-		"arcentra",
-		kafka.WithConsumerGroupID(streamConsumerGroup+"-build-logs"),
-		kafka.WithConsumerOptions(clientOptions...),
-		kafka.WithConsumerAutoOffsetReset("earliest"),
-		kafka.WithConsumerEnableAutoCommit(false),
+	consumer, err := mqnats.NewConsumer(cfg, "arcentra",
+		mqnats.WithConsumerGroupID(streamConsumerGroup+"-build-logs"),
+		mqnats.WithConsumerAutoOffsetReset(mqnats.OffsetEarliest),
+		mqnats.WithConsumerEnableAutoCommit(false),
 	)
 	if err != nil {
-		log.Warnw("failed to create kafka log consumer", "error", err)
+		log.Warnw("failed to create nats log consumer", "error", err)
 		close(s.logDone)
 		return
 	}
@@ -148,10 +113,10 @@ func (s *StreamServiceImpl) startKafkaLogConsumer(ctx context.Context, cfg Kafka
 				continue
 			}
 			topic := "BUILD_LOGS"
-			if msg.TopicPartition.Topic != nil {
-				topic = *msg.TopicPartition.Topic
+			if msg.Topic != "" {
+				topic = msg.Topic
 			}
-			entry, err := decodeBuildLogEntry(msg.Value, topic, msg.TopicPartition.Partition, int64(msg.TopicPartition.Offset))
+			entry, err := decodeBuildLogEntry(msg.Value, topic, 0, int64(msg.Sequence))
 			if err != nil {
 				log.Warnw("discarding invalid build log message", "error", err)
 				if err := consumer.CommitMessage(msg); err != nil {
@@ -167,7 +132,7 @@ func (s *StreamServiceImpl) startKafkaLogConsumer(ctx context.Context, cfg Kafka
 			}
 			// 数据库成功后才确认消费，进程重启后的重复投递由 LogID 去重
 			if err := consumer.CommitMessage(msg); err != nil {
-				// 继续轮询以允许重新加入消费者组；重放的消息会由数据库去重
+				// 确认失败的消息会在确认超时后重投，重放的消息会由数据库去重
 				log.Warnw("failed to commit persisted build log; replay is safe", "error", err)
 			}
 		}
@@ -186,7 +151,7 @@ func decodeBuildLogEntry(value []byte, topic string, partition int32, offset int
 		return nil, err
 	}
 
-	// 旧版消息保持原有标识；新消息的标识不依赖 Kafka 的分区或偏移量
+	// 旧版消息保持原有标识（主题、分区、流序号）；新消息的标识不依赖消息队列的位置
 	identity := fmt.Sprintf("%s:%d:%d", topic, partition, offset)
 	if payload.EventID != "" {
 		// 使用带版本的独立命名空间和转义字段，防止不同步骤或字段分隔符发生碰撞
@@ -211,7 +176,7 @@ func retryLogOperation(ctx context.Context, operation string, action func(contex
 		if err == nil {
 			return true
 		}
-		log.Warnw(operation+" failed; retrying without committing Kafka offset", "error", err)
+		log.Warnw(operation+" failed; retrying without acknowledging the message", "error", err)
 		timer := time.NewTimer(time.Second)
 		select {
 		case <-ctx.Done():
@@ -223,7 +188,7 @@ func retryLogOperation(ctx context.Context, operation string, action func(contex
 	return false
 }
 
-// Close 停止日志消费并等待退出，未持久化的 Kafka 消息保持未确认
+// Close 停止日志消费并等待退出，未持久化的 NATS 消息保持未确认
 func (s *StreamServiceImpl) Close(ctx context.Context) error {
 	if s.logCancel != nil {
 		s.logCancel()
@@ -589,27 +554,12 @@ func (s *StreamServiceImpl) StreamEvents(
 	}
 }
 
-func (s *StreamServiceImpl) newTopicConsumer(suffix string) (*kafka.Consumer, error) {
-	if strings.TrimSpace(s.kafkaCfg.BootstrapServers) == "" {
-		return nil, fmt.Errorf("kafka bootstrap servers are not configured")
+// newTopicConsumer 为每个订阅创建独立的临时消费者，保证每个订阅都收到全部新事件
+func (s *StreamServiceImpl) newTopicConsumer(suffix string) (*mqnats.Consumer, error) {
+	if !s.natsCfg.Enabled() {
+		return nil, fmt.Errorf("nats url is not configured")
 	}
-	return kafka.NewConsumer(
-		s.kafkaCfg.BootstrapServers,
-		streamStatusTopic,
-		streamClientID,
-		kafka.WithConsumerGroupID(streamConsumerGroup+"-"+suffix),
-		kafka.WithConsumerOptions(
-			kafka.WithSecurityProtocol(s.kafkaCfg.SecurityProtocol),
-			kafka.WithSaslMechanism(s.kafkaCfg.Sasl.Mechanism),
-			kafka.WithSaslUsername(s.kafkaCfg.Sasl.Username),
-			kafka.WithSaslPassword(s.kafkaCfg.Sasl.Password),
-			kafka.WithSslCaFile(s.kafkaCfg.Ssl.CaFile),
-			kafka.WithSslCertFile(s.kafkaCfg.Ssl.CertFile),
-			kafka.WithSslKeyFile(s.kafkaCfg.Ssl.KeyFile),
-			kafka.WithSslPassword(s.kafkaCfg.Ssl.Password),
-		),
-		kafka.WithConsumerAutoOffsetReset("latest"),
-	)
+	return mqnats.NewConsumer(s.natsCfg, streamClientID+"-"+suffix, mqnats.WithConsumerAutoOffsetReset(mqnats.OffsetLatest))
 }
 
 func matchStepRunStreamRequest(req *streamv1.StreamStepRunStatusRequest, info eventInfo) bool {

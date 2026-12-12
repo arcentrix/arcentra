@@ -104,7 +104,7 @@ func TestStartupErrorHidesBrokerSettingsAndPreservesCause(t *testing.T) {
 	cause := errors.New("CANARY_PASSWORD in broker config")
 	err := WrapStartupError("create control task queue producer", cause)
 	for _, rendered := range []string{err.Error(), fmt.Sprint(err), fmt.Sprintf("%+v", err)} {
-		if strings.Contains(rendered, "CANARY_PASSWORD") || !strings.Contains(rendered, "check broker settings") {
+		if strings.Contains(rendered, "CANARY_PASSWORD") || !strings.Contains(rendered, "check message queue settings") {
 			t.Fatalf("unsafe startup error: %q", rendered)
 		}
 	}

@@ -1,5 +1,5 @@
 # INCOMPLETE DEPENDENCY EXAMPLE, not a turnkey or production stack.
-# See ../docs/deployment-readiness.md before using: Kafka/storage/config/schema
+# See ../docs/deployment-readiness.md before using: NATS/storage/config/schema
 # and real secrets are operator prerequisites; no migration runs on startup.
 # Copyright 2026 Arcentra Authors.
 #

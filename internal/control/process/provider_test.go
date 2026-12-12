@@ -10,8 +10,20 @@ import (
 
 	"github.com/arcentrix/arcentra/internal/control/config"
 	"github.com/arcentrix/arcentra/internal/control/service"
+	mqnats "github.com/arcentrix/arcentra/pkg/mq/nats"
 	"github.com/arcentrix/arcentra/pkg/nova"
 )
+
+// unreachableNATSConfigWithSecrets 返回连接必然失败且带有可识别凭据的 NATS 配置
+func unreachableNATSConfigWithSecrets(canary string) mqnats.Config {
+	return mqnats.Config{
+		URL:            "nats://" + canary + "_USER:" + canary + "_URL_PASSWORD@127.0.0.1:1",
+		Username:       canary + "_USERNAME",
+		Password:       canary + "_PASSWORD",
+		Token:          canary + "_TOKEN",
+		ConnectTimeout: 1,
+	}
+}
 
 func TestProvideTaskQueueProducerRejectsInvalidTransport(t *testing.T) {
 	for _, tc := range []struct{ format, codec, field string }{
@@ -24,7 +36,7 @@ func TestProvideTaskQueueProducerRejectsInvalidTransport(t *testing.T) {
 	} {
 		t.Run(tc.format+"/"+tc.codec, func(t *testing.T) {
 			conf := &config.AppConfig{TaskQueue: nova.TaskQueueConfig{MessageFormat: tc.format, MessageCodec: tc.codec}}
-			conf.MessageQueue.Kafka.BootstrapServers = "127.0.0.1:9092"
+			conf.MessageQueue.NATS.URL = "nats://127.0.0.1:4222"
 			queue, err := ProvideTaskQueueProducer(conf, nil)
 			if queue != nil || err == nil || !strings.Contains(err.Error(), "taskQueue."+tc.field) {
 				t.Fatalf("invalid transport silently accepted: queue=%v err=%v", queue, err)
@@ -37,7 +49,7 @@ func TestProvideTaskQueueProducerPreservesUnconfiguredLocalMode(t *testing.T) {
 	conf := &config.AppConfig{TaskQueue: nova.TaskQueueConfig{MessageFormat: "protobuf", MessageCodec: "typo"}}
 	queue, err := ProvideTaskQueueProducer(conf, nil)
 	if queue != nil || err != nil {
-		t.Fatalf("unconfigured Kafka must remain local-only: queue=%v err=%v", queue, err)
+		t.Fatalf("unconfigured NATS must remain local-only: queue=%v err=%v", queue, err)
 	}
 }
 
@@ -45,13 +57,10 @@ func TestProvideTaskQueueProducerPropagatesBrokerInitializationError(t *testing.
 	for _, format := range []string{"", "json", "sonic", " SONIC "} {
 		t.Run(format, func(t *testing.T) {
 			conf := &config.AppConfig{TaskQueue: nova.TaskQueueConfig{MessageFormat: format}}
-			conf.MessageQueue.Kafka.BootstrapServers = "127.0.0.1:9092"
-			conf.MessageQueue.Kafka.SecurityProtocol = "CANARY_BROKER_SECRET_INVALID_PROTOCOL"
-			conf.MessageQueue.Kafka.Sasl.Username = "CANARY_BROKER_USERNAME"
-			conf.MessageQueue.Kafka.Sasl.Password = "CANARY_BROKER_PASSWORD"
+			conf.MessageQueue.NATS = unreachableNATSConfigWithSecrets("CANARY_BROKER")
 			queue, err := ProvideTaskQueueProducer(conf, nil)
 			if queue != nil || err == nil || !strings.Contains(err.Error(), "create control task queue producer") || errors.Unwrap(err) == nil {
-				t.Fatalf("configured Kafka silently downgraded: queue=%v err=%v", queue, err)
+				t.Fatalf("configured NATS silently downgraded: queue=%v err=%v", queue, err)
 			}
 			if strings.Contains(err.Error(), "CANARY_BROKER") {
 				t.Fatalf("startup error exposed broker settings")
@@ -60,12 +69,11 @@ func TestProvideTaskQueueProducerPropagatesBrokerInitializationError(t *testing.
 	}
 }
 
-func TestProvideEngineKafkaStartupErrorDoesNotExposeBrokerSettings(t *testing.T) {
+func TestProvideEngineNATSStartupErrorDoesNotExposeBrokerSettings(t *testing.T) {
 	conf := &config.AppConfig{}
-	conf.MessageQueue.Kafka.BootstrapServers = "127.0.0.1:9092"
-	conf.MessageQueue.Kafka.SecurityProtocol = "CANARY_PRIVATE_BROKER_CONFIG"
+	conf.MessageQueue.NATS = unreachableNATSConfigWithSecrets("CANARY_PRIVATE")
 	engine, err := ProvideEngine(nil, nil, nil, nil, nil, conf, &service.Services{})
-	if engine != nil || err == nil || !strings.Contains(err.Error(), "create control Kafka log publisher") || strings.Contains(err.Error(), "CANARY_PRIVATE") || errors.Unwrap(err) == nil {
-		t.Fatalf("unsafe or missing Kafka log startup error: engine=%v err=%v", engine, err)
+	if engine != nil || err == nil || !strings.Contains(err.Error(), "create control NATS log publisher") || strings.Contains(err.Error(), "CANARY_PRIVATE") || errors.Unwrap(err) == nil {
+		t.Fatalf("unsafe or missing NATS log startup error: engine=%v err=%v", engine, err)
 	}
 }

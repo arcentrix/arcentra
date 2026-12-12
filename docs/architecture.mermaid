@@ -35,7 +35,7 @@ flowchart LR
   subgraph Infra["Infrastructure"]
     MYSQL["MySQL<br/>metadata + pipeline/runs"]
     REDIS["Redis Cache / Stream"]
-    KAFKA["Kafka<br/>TaskQueue + Event/Log topics"]
+    NATS["NATS JetStream<br/>TaskQueue + Event/Log topics"]
     GIT["Git Repository<br/>pipeline file source of truth"]
     OBS["Metrics / Trace / Logs"]
   end
@@ -64,8 +64,8 @@ flowchart LR
   STORE --> MYSQL
   PIPE <--> GIT
 
-  TF --> KAFKA
-  WORKER --> KAFKA
+  TF --> NATS
+  WORKER --> NATS
   AGGRPC --> GRPCS
   AGHTTP --> AGGRPC
   WORKER --> AEXEC

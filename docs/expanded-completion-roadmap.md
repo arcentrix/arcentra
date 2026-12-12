@@ -40,7 +40,7 @@ not invented organization memberships.
 ## Acceptance boundaries
 
 Each milestone requires local tests, independent authorization/correctness review,
-exact-commit CI and post-merge verification. Synthetic MySQL/Kafka/S3/browser and
+exact-commit CI and post-merge verification. Synthetic MySQL/NATS/S3/browser and
 container checks use the existing disposable runner scope. Real registry pushes,
 provider credentials, model data transmission and production cluster changes are
 not implicit consequences of implementing these features.

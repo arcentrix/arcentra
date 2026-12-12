@@ -118,7 +118,7 @@ func (s *pollingSafetyFixture) assertNoExecution(t *testing.T) {
 	tasks := len(s.f.tasks)
 	s.f.mu.Unlock()
 	if tasks != 0 {
-		t.Fatal("non-executing polling case published a Kafka task")
+		t.Fatal("non-executing polling case published a NATS task")
 	}
 }
 

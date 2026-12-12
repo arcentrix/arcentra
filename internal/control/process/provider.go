@@ -28,7 +28,7 @@ import (
 	"github.com/google/wire"
 )
 
-// ProviderSet provides the pipeline process and its Kafka task queue producer.
+// ProviderSet provides the pipeline process and its NATS task queue producer.
 var ProviderSet = wire.NewSet(
 	ProvideEngine,
 	ProvideTaskQueueProducer,
@@ -53,15 +53,15 @@ func ProvideEngine(
 	return engine, nil
 }
 
-// ProvideTaskQueueProducer 创建控制器任务生产者，未配置 Kafka 时保留本地执行模式
-// 已配置 Kafka 的编码或初始化失败必须阻止启动，不得降级为本地执行
+// ProvideTaskQueueProducer 创建控制器任务生产者，未配置 NATS 时保留本地执行模式
+// 已配置 NATS 的编码或初始化失败必须阻止启动，不得降级为本地执行
 func ProvideTaskQueueProducer(appConf *config.AppConfig, _ *log.Logger) (nova.TaskQueue, error) {
 	if appConf == nil {
 		return nil, fmt.Errorf("control configuration is required")
 	}
-	kafkaCfg := appConf.MessageQueue.Kafka
-	if kafkaCfg.BootstrapServers == "" {
-		log.Info("Kafka not configured, pipeline process running in local-only mode")
+	natsCfg := appConf.MessageQueue.NATS
+	if !natsCfg.Enabled() {
+		log.Info("NATS not configured, pipeline process running in local-only mode")
 		return nil, nil
 	}
 
@@ -72,11 +72,7 @@ func ProvideTaskQueueProducer(appConf *config.AppConfig, _ *log.Logger) (nova.Ta
 	}
 	options := []nova.QueueOption{
 		nova.WithMessageCodec(codec),
-		nova.WithKafka(kafkaCfg.BootstrapServers,
-			nova.WithKafkaAuth(kafkaCfg.SecurityProtocol, kafkaCfg.Sasl.Mechanism, kafkaCfg.Sasl.Username, kafkaCfg.Sasl.Password),
-			nova.WithKafkaSSL(kafkaCfg.Ssl.CaFile, kafkaCfg.Ssl.CertFile, kafkaCfg.Ssl.KeyFile, kafkaCfg.Ssl.Password),
-			nova.WithKafkaClientProgramName("arcentra-control"),
-		),
+		nova.WithNATS(natsCfg, nova.WithNATSClientProgramName("arcentra-control")),
 	}
 
 	tq, err := nova.NewTaskQueue(options...)

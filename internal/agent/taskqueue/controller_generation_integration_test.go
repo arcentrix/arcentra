@@ -72,7 +72,7 @@ func startFakeGenerationIntegrationWorker(ctx context.Context, conf *config.Agen
 		_ = reports.close()
 		return nil, err
 	}
-	options := []nova.QueueOption{nova.WithMessageCodec(codec), nova.WithTopicPrefix(taskpayload.AgentTopicPrefix(conf.Agent.ID)), nova.WithGroupID("generation-integration-" + conf.Agent.ID), nova.WithKafka(conf.MessageQueue.Kafka.BootstrapServers, nova.WithKafkaSessionTimeout(6000), nova.WithKafkaMaxPollInterval(120000), nova.WithKafkaDelaySlots(1, time.Hour))}
+	options := []nova.QueueOption{nova.WithMessageCodec(codec), nova.WithTopicPrefix(taskpayload.AgentTopicPrefix(conf.Agent.ID)), nova.WithGroupID("generation-integration-" + conf.Agent.ID), nova.WithNATS(conf.MessageQueue.NATS, nova.WithNATSAckWait(6*time.Second), nova.WithNATSDelaySlots(1, time.Hour))}
 	queue, err := nova.NewTaskQueue(options...)
 	if err != nil {
 		_ = reports.close()
@@ -115,9 +115,9 @@ func startFakeGenerationIntegrationWorker(ctx context.Context, conf *config.Agen
 	return &workerQueues{TaskQueue: queue, control: control, reports: reports}, nil
 }
 
-// TestContainerGenerationRealProcessTLSRPCSQLiteMockKafkaFakeRuntime 验证普通无特权控制面到工作器代次协议
-// Process、TLS RPC、SQLite 和 Kafka 线协议是真实路径；容器、清理证据及对象存储明确为测试替身
-func TestContainerGenerationRealProcessTLSRPCSQLiteMockKafkaFakeRuntime(t *testing.T) {
+// TestContainerGenerationRealProcessTLSRPCSQLiteNATSFakeRuntime 验证普通无特权控制面到工作器代次协议
+// Process、TLS RPC、SQLite 和内嵌 NATS JetStream 是真实路径；容器、清理证据及对象存储明确为测试替身
+func TestContainerGenerationRealProcessTLSRPCSQLiteNATSFakeRuntime(t *testing.T) {
 	image := "registry.example/approved@sha256:" + strings.Repeat("a", 64)
 	policy := taskpayload.OfflineRuntimePolicy{Enabled: true, AllowWholeJobRetry: true, AllowedImages: []string{image}, MaxCPU: "1", MaxMemory: "128Mi"}
 	r := &fakeGenerationRuntime{t: t, root: t.TempDir(), drain: make(chan struct{}), ready: true}

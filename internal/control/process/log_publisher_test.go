@@ -16,7 +16,7 @@ import (
 	"github.com/arcentrix/arcentra/pkg/logstream"
 )
 
-func TestLocalProcessDurablyPublishesLogsWithoutKafka(t *testing.T) {
+func TestLocalProcessDurablyPublishesLogsWithoutNATS(t *testing.T) {
 	engine, repos := newTestProcess(t)
 	aggregator := service.NewLogAggregator(repos.Log)
 	t.Cleanup(func() { _ = aggregator.Close(context.Background()) })

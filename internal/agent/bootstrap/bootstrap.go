@@ -50,7 +50,7 @@ type Agent struct {
 	draining      bool
 	workerMu      sync.Mutex
 	stopping      bool
-	logPublisher  *executor.ReliableKafkaLogPublisher
+	logPublisher  *executor.ReliableNATSLogPublisher
 	HTTPApp       *fiber.App
 	GrpcClient    *grpc.ClientWrapper
 	MetricsServer *metrics.Server
@@ -329,10 +329,10 @@ func (app *Agent) startWorkers() error {
 	if app.Outbox != nil {
 		app.ExecManager.SetEventPublisher(agentoutbox.NewPublisher(app.Outbox), executor.EventEmitterConfig{})
 	}
-	if app.AgentConf.MessageQueue.Kafka.BootstrapServers != "" && app.logPublisher == nil {
-		pub, err := executor.NewReliableKafkaLogPublisher(app.AgentConf.MessageQueue.Kafka, "arcentra-agent-logs-"+app.AgentConf.Agent.ID, app.AgentConf.LogSpool, filepath.Join(app.AgentConf.Agent.WorkspaceDir, ".build-log-spool"))
+	if app.AgentConf.MessageQueue.NATS.Enabled() && app.logPublisher == nil {
+		pub, err := executor.NewReliableNATSLogPublisher(app.AgentConf.MessageQueue.NATS, "arcentra-agent-logs-"+app.AgentConf.Agent.ID, app.AgentConf.LogSpool, filepath.Join(app.AgentConf.Agent.WorkspaceDir, ".build-log-spool"))
 		if err != nil {
-			return tasktransport.WrapStartupError("create agent Kafka log publisher", err)
+			return tasktransport.WrapStartupError("create agent NATS log publisher", err)
 		}
 		app.logPublisher = pub
 		app.ExecManager.SetLogPublisher(pub)

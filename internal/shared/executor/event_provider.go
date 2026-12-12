@@ -20,7 +20,6 @@ import (
 
 	"github.com/arcentrix/arcentra/internal/control/config"
 	"github.com/arcentrix/arcentra/pkg/log"
-	"github.com/arcentrix/arcentra/pkg/mq/kafka"
 )
 
 const (
@@ -50,30 +49,12 @@ func NewEventPublisherFromConfig(appConf *config.AppConfig) EventPublisher {
 
 	var publishers []EventPublisher
 
-	mqKafka := appConf.MessageQueue.Kafka
-	if mqKafka.BootstrapServers != "" {
-		kafkaPublisher, err := NewKafkaTopicPublisher(
-			mqKafka.BootstrapServers,
-			"arcentra",
-			resolveEventTopic,
-			kafka.WithProducerOptions(
-				kafka.WithSecurityProtocol(mqKafka.SecurityProtocol),
-				kafka.WithSaslMechanism(mqKafka.Sasl.Mechanism),
-				kafka.WithSaslUsername(mqKafka.Sasl.Username),
-				kafka.WithSaslPassword(mqKafka.Sasl.Password),
-				kafka.WithSslCaFile(mqKafka.Ssl.CaFile),
-				kafka.WithSslCertFile(mqKafka.Ssl.CertFile),
-				kafka.WithSslKeyFile(mqKafka.Ssl.KeyFile),
-				kafka.WithSslPassword(mqKafka.Ssl.Password),
-			),
-			kafka.WithProducerAcks(mqKafka.Acks),
-			kafka.WithProducerRetries(mqKafka.Retries),
-			kafka.WithProducerCompression(mqKafka.Compression),
-		)
+	if natsConf := appConf.MessageQueue.NATS; natsConf.Enabled() {
+		natsPublisher, err := NewNATSTopicPublisher(natsConf, "arcentra", resolveEventTopic)
 		if err != nil {
-			log.Warnw("failed to create kafka event publisher", "error", err)
+			log.Warnw("failed to create nats event publisher", "error", err)
 		} else {
-			publishers = append(publishers, kafkaPublisher)
+			publishers = append(publishers, natsPublisher)
 		}
 	}
 

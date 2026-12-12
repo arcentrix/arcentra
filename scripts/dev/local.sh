@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # 本地联调用的控制面启动脚本（只用于开发机，不要用于生产）
 #
-# 依赖：Go（会按 go.mod 自动切换工具链）、本机可连的 MySQL 8 与 Redis。
-# 默认不连接 Kafka；运行时生成的配置、密钥和管理员密码都放在 .dev/（已加入 .gitignore）。
+# 依赖：Go（会按 go.mod 自动切换工具链）、本机可连的 MySQL 8、Redis 和开启 JetStream 的 NATS（nats-server -js）。
+# 运行时生成的配置、密钥和管理员密码都放在 .dev/（已加入 .gitignore）。
 #
 # 用法：
-#   scripts/dev/local.sh setup   生成代码、编译、生成本地配置、迁移数据库、创建管理员
+#   scripts/dev/local.sh setup   生成代码、编译、生成本地配置、迁移数据库、生成 agent 签名密钥、创建管理员
 #   scripts/dev/local.sh start   启动控制面（前台运行，Ctrl+C 退出）
 #   scripts/dev/local.sh all     setup 之后直接 start
 #
@@ -14,6 +14,7 @@
 #   ARCENTRA_DEV_ADMIN           管理员用户名，默认 admin
 #   ARCENTRA_DEV_ADMIN_PASSWORD  管理员密码，不设置时随机生成并写入 .dev/admin-password
 #   ARCENTRA_DEV_ADDR            控制面地址，默认 http://127.0.0.1:8080
+#   ARCENTRA_DEV_NATS_URL        NATS 地址，默认 nats://127.0.0.1:4222；设为 off 时不连 NATS（流水线只在控制面本地执行）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -24,6 +25,7 @@ PLUGIN_CONF="$ROOT/conf.d/plugins.toml"
 DSN="${ARCENTRA_DEV_DSN:-arcentra:arcentra_dev@tcp(127.0.0.1:3306)/arcentra?charset=utf8mb4&parseTime=True&loc=Local}"
 ADMIN="${ARCENTRA_DEV_ADMIN:-admin}"
 ADDR="${ARCENTRA_DEV_ADDR:-http://127.0.0.1:8080}"
+NATS_URL="${ARCENTRA_DEV_NATS_URL:-nats://127.0.0.1:4222}"
 
 cd "$ROOT"
 mkdir -p "$BIN_DIR"
@@ -53,10 +55,13 @@ dev_value() {
 render_config() {
 	local jwt
 	jwt="$(dev_value jwt-secret 48)"
-	# 只替换本地联调需要的几项：DSN、JWT 密钥、关闭 Kafka、关闭 SQL 日志、运行数据放到 .dev/
-	awk -v dsn="$DSN" -v jwt="$jwt" -v devdir="$DEV_DIR" '
+	# 只替换本地联调需要的几项：DSN、JWT 密钥、NATS 地址、关闭 SQL 日志、运行数据放到 .dev/
+	awk -v dsn="$DSN" -v jwt="$jwt" -v devdir="$DEV_DIR" -v nats="$NATS_URL" '
 		/^\[/ { section = $0 }
-		section == "[messageQueue.kafka]" && /^bootstrapServers *=/ { print "# bootstrapServers disabled for local dev"; next }
+		section == "[messageQueue.nats]" && /^url *=/ {
+			if (nats == "off") { print "# url disabled for local dev" } else { print "url = \"" nats "\"" }
+			next
+		}
 		/^secretKey *= *"CHANGE_ME_RANDOM_JWT_SECRET"/ { print "secretKey = \"" jwt "\""; next }
 		/^dsn *=/ { print "dsn = \"" dsn "\""; next }
 		section == "[database]" && /^output *= *true/ { print "output = false"; next }
@@ -123,6 +128,8 @@ setup() {
 	go build -o "$BIN_DIR/cli" ./cmd/cli
 	render_config
 	"$BIN_DIR/cli" migrate --conf "$CONF"
+	# 本地开发直接生成 agent 签名密钥（已有则不变），省去手工配置
+	"$BIN_DIR/cli" agent-signing-key --conf "$CONF"
 	ensure_admin
 }
 
@@ -143,7 +150,7 @@ all)
 	start
 	;;
 *)
-	sed -n '2,16p' "$0"
+	sed -n '2,17p' "$0"
 	exit 1
 	;;
 esac

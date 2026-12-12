@@ -17,18 +17,18 @@ import (
 func TestTaskQueueConfigRejectedBeforeApplicationStartup(t *testing.T) {
 	for _, endpoint := range []string{"control", "agent"} {
 		for _, tc := range []struct {
-			name, brokers, format, codec, errField string
+			name, url, format, codec, errField string
 		}{
-			{name: "default", brokers: "127.0.0.1:9092"},
-			{name: "mixed JSON implementations", brokers: "127.0.0.1:9092", format: "json", codec: "sonic"},
-			{name: "legacy protobuf", brokers: "127.0.0.1:9092", format: "protobuf", codec: "protobuf", errField: "messageFormat"},
-			{name: "shadowed unsupported format", brokers: "127.0.0.1:9092", format: "blob", codec: "json", errField: "messageFormat"},
-			{name: "invalid codec", brokers: "127.0.0.1:9092", format: "sonic", codec: "typo", errField: "messageCodec"},
-			{name: "unconfigured Kafka", format: "protobuf", codec: "protobuf"},
+			{name: "default", url: "nats://127.0.0.1:4222"},
+			{name: "mixed JSON implementations", url: "nats://127.0.0.1:4222", format: "json", codec: "sonic"},
+			{name: "legacy protobuf", url: "nats://127.0.0.1:4222", format: "protobuf", codec: "protobuf", errField: "messageFormat"},
+			{name: "shadowed unsupported format", url: "nats://127.0.0.1:4222", format: "blob", codec: "json", errField: "messageFormat"},
+			{name: "invalid codec", url: "nats://127.0.0.1:4222", format: "sonic", codec: "typo", errField: "messageCodec"},
+			{name: "unconfigured NATS", format: "protobuf", codec: "protobuf"},
 		} {
 			t.Run(endpoint+"/"+tc.name, func(t *testing.T) {
 				path := filepath.Join(t.TempDir(), "config.toml")
-				content := fmt.Sprintf("[grpc]\nserverAddr = \"127.0.0.1:9090\"\n[messageQueue.kafka]\nbootstrapServers = %q\n[taskQueue]\nmessageFormat = %q\nmessageCodec = %q\n", tc.brokers, tc.format, tc.codec)
+				content := fmt.Sprintf("[grpc]\nserverAddr = \"127.0.0.1:9090\"\n[messageQueue.nats]\nurl = %q\n[taskQueue]\nmessageFormat = %q\nmessageCodec = %q\n", tc.url, tc.format, tc.codec)
 				if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 					t.Fatal(err)
 				}

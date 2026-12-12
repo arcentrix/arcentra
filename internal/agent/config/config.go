@@ -27,7 +27,7 @@ import (
 	"github.com/arcentrix/arcentra/pkg/log"
 	"github.com/arcentrix/arcentra/pkg/logstream"
 	"github.com/arcentrix/arcentra/pkg/metrics"
-	"github.com/arcentrix/arcentra/pkg/mq/kafka"
+	mqnats "github.com/arcentrix/arcentra/pkg/mq/nats"
 	"github.com/arcentrix/arcentra/pkg/nova"
 	"github.com/arcentrix/arcentra/pkg/pprof"
 	"github.com/arcentrix/arcentra/pkg/taskqueue"
@@ -61,7 +61,7 @@ type OutboxConfig struct {
 }
 
 type MqConfig struct {
-	Kafka kafka.Config `mapstructure:"kafka"`
+	NATS mqnats.Config `mapstructure:"nats"`
 }
 
 // GrpcConfig gRPC client configuration
@@ -149,7 +149,7 @@ func NewConf(confDir string) (*AgentConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	if conf.MessageQueue.Kafka.BootstrapServers != "" {
+	if conf.MessageQueue.NATS.Enabled() {
 		if _, err := taskqueue.ResolveMessageCodec(conf.TaskQueue.MessageFormat, conf.TaskQueue.MessageCodec); err != nil {
 			return nil, err
 		}

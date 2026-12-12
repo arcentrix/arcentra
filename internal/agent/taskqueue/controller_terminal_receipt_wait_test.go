@@ -82,7 +82,7 @@ func controllerWorkerWaitReceipts(t *testing.T, f *controllerWorkerFixture, expe
 }
 
 // TestControllerWorkerCancellationWaitsForAgentReceipt 再现控制面取消已终态而 Agent 回执尚未到达的窗口
-// 真实 Process、Shell、TLS RPC 和 SQLite 保持原路径，只有 Kafka broker 使用本地 MockCluster
+// 真实 Process、Shell、TLS RPC 和 SQLite 保持原路径，只有消息队列使用内嵌 NATS JetStream 服务器
 func TestControllerWorkerCancellationWaitsForAgentReceipt(t *testing.T) {
 	f := newControllerWorkerFixture(t, false, controllerWorkerTLS(t))
 	var delayed atomic.Bool

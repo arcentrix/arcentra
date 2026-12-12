@@ -57,7 +57,7 @@ Docker arguments, image tags, remote URLs, mounts or endpoints. Remote/custom
 Docker contexts, hosts and TLS settings are rejected, and Docker commands receive
 a fresh minimal environment.
 
-Internal endpoints are `control:19090`, `mysql:3306`, `redis:6379`, `kafka:9092`,
+Internal endpoints are `control:19090`, `mysql:3306`, `redis:6379`, `nats:4222`,
 `minio:9000`, and `git://git:9418/acceptance.git`. HTTP Control/Agent binds inside
 the container, publishing only `127.0.0.1:18080/18081`. The read-only Git daemon
 publishes `127.0.0.1:19418` only for the host readiness probe. Browser/API request

@@ -28,7 +28,7 @@ func observeAcceptanceWorkerHandler(ctx context.Context, handler nova.HandlerFun
 }
 
 // Only the periodic replay's derived context is marked. Startup replay and the
-// incoming Kafka handler context retain their own provenance and cancellation.
+// incoming NATS handler context retain their own provenance and cancellation.
 func observeAcceptanceWorkerReplay(ctx context.Context) context.Context {
 	if observer, ok := ctx.Value(acceptanceWorkerObserverKey{}).(acceptanceWorkerObserver); ok {
 		return observer.backgroundContext(ctx)

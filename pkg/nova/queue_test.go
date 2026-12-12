@@ -70,22 +70,26 @@ func TestNewTaskQueue_NoBrokerType(t *testing.T) {
 	if err == nil {
 		t.Error("expected error when no broker type is specified")
 	}
-	if err.Error() != "broker type is required, use WithKafka or WithRocketMQ" {
+	if err.Error() != "broker type is required, use WithNATS" {
 		t.Errorf("unexpected error message: %v", err)
 	}
 }
 
-func TestNewTaskQueue_WithKafka(t *testing.T) {
-	// This will fail because it tries to connect to Kafka
-	// We expect a connection error, not a config error
-	_, err := NewTaskQueue(WithKafka("localhost:9092"))
+func TestNewTaskQueue_WithNATS(t *testing.T) {
+	conn := startTestNATSServer(t)
+	queue, err := NewTaskQueue(WithNATS(conn, WithNATSClientProgramName("queue-test")))
 	if err != nil {
-		// Check if error is about connection failure (expected) vs config error (unexpected)
-		if err.Error() == "broker type is required, use WithKafka or WithRocketMQ" {
-			t.Error("unexpected config error")
-		}
-		// Connection errors are expected in test environment without actual Kafka/RocketMQ running
-		// So we just verify that config was accepted (error is not about missing broker type)
+		t.Fatalf("expected queue to connect to nats, got %v", err)
+	}
+	impl, ok := queue.(*TaskQueueImpl)
+	if !ok {
+		t.Fatalf("unexpected queue type %T", queue)
+	}
+	if impl.priorityQueues[PriorityNormal] != DefaultTopicPrefix+PriorityNormalSuffix {
+		t.Errorf("unexpected normal queue %s", impl.priorityQueues[PriorityNormal])
+	}
+	if err := queue.Stop(); err != nil {
+		t.Fatalf("stop: %v", err)
 	}
 }
 
@@ -97,8 +101,6 @@ func TestNewTaskQueue_DefaultValues(t *testing.T) {
 		DelaySlotCount:    0,
 		DelaySlotDuration: 0,
 		AutoCommit:        false,
-		SessionTimeout:    0,
-		MaxPollInterval:   0,
 		messageFormat:     MessageFormatJSON,
 		messageCodec:      DefaultMessageCodec,
 	}
@@ -117,12 +119,6 @@ func TestNewTaskQueue_DefaultValues(t *testing.T) {
 	if config.DelaySlotDuration == 0 {
 		config.DelaySlotDuration = DefaultDelaySlotDuration
 	}
-	if config.SessionTimeout == 0 {
-		config.SessionTimeout = DefaultSessionTimeout
-	}
-	if config.MaxPollInterval == 0 {
-		config.MaxPollInterval = DefaultMaxPollInterval
-	}
 
 	if config.GroupID == "" {
 		t.Error("expected default GroupID to be set")
@@ -138,12 +134,6 @@ func TestNewTaskQueue_DefaultValues(t *testing.T) {
 	}
 	if config.AutoCommit {
 		t.Errorf("expected AutoCommit to be false, got %v", config.AutoCommit)
-	}
-	if config.SessionTimeout != DefaultSessionTimeout {
-		t.Errorf("expected SessionTimeout to be %d, got %d", DefaultSessionTimeout, config.SessionTimeout)
-	}
-	if config.MaxPollInterval != DefaultMaxPollInterval {
-		t.Errorf("expected MaxPollInterval to be %d, got %d", DefaultMaxPollInterval, config.MaxPollInterval)
 	}
 	if config.messageFormat != MessageFormatJSON {
 		t.Errorf("expected messageFormat to be MessageFormatJSON, got %v", config.messageFormat)
@@ -169,11 +159,8 @@ func TestConstants(t *testing.T) {
 	if DefaultAutoCommit {
 		t.Errorf("expected DefaultAutoCommit to be false, got %v", DefaultAutoCommit)
 	}
-	if DefaultSessionTimeout != 30000 {
-		t.Errorf("expected DefaultSessionTimeout to be 30000, got %d", DefaultSessionTimeout)
-	}
-	if DefaultMaxPollInterval != 300000 {
-		t.Errorf("expected DefaultMaxPollInterval to be 300000, got %d", DefaultMaxPollInterval)
+	if DefaultAckWait != 30*time.Second {
+		t.Errorf("expected DefaultAckWait to be 30s, got %v", DefaultAckWait)
 	}
 }
 

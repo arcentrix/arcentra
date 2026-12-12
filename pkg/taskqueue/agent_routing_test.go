@@ -11,8 +11,9 @@ func TestAgentRoutingIsolation(t *testing.T) {
 		if work == control || !strings.HasPrefix(work, AgentTopicPrefix(agent)) {
 			t.Fatal("work and control queues must be isolated")
 		}
-		if strings.ContainsAny(work, " /:") {
-			t.Fatal("unsafe Kafka topic")
+		// NATS subject 中空白、通配符和点号都有特殊含义
+		if strings.ContainsAny(work, " /:.*>") || strings.ContainsAny(control, " /:.*>") {
+			t.Fatal("unsafe NATS subject token")
 		}
 		if work != AgentQueue(agent) {
 			t.Fatal("routing must be deterministic")

@@ -9,8 +9,8 @@
 | `go-code-review.md` | Go 代码审查（通用） |
 | `pipeline-execution-review.md` | 流水线执行流程审查（Process → Coordinator → Executor → Task → Reconciler 全链路） |
 | `repo-service-layer-review.md` | Repository / Service 分层与领域接口审查 |
-| `proto-grpc-compat.md` | proto / gRPC / Kafka 消息兼容性审查 |
-| `nova-task-queue-review.md` | Nova 任务队列（Kafka + 时间轮 + 优先级 + 批量聚合）审查 |
+| `proto-grpc-compat.md` | proto / gRPC / NATS 消息兼容性审查 |
+| `nova-task-queue-review.md` | Nova 任务队列（NATS JetStream + 时间轮 + 优先级 + 批量聚合）审查 |
 | `plugin-system-review.md` | 插件系统（接口、生命周期、Action 路由、TOML 热加载）审查 |
 | `notify-channel-review.md` | 通知通道（邮件 / Slack / 钉钉 / 飞书 / Webhook 等 11 通道）审查 |
 | `db-migration-review.md` | MySQL 表结构 / 迁移脚本 / GORM 模型审查 |

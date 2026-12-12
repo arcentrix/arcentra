@@ -18,6 +18,8 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/crypto/bcrypt"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -365,5 +367,27 @@ func TestDynamicRegistrationRechecksSharedTokenRevocation(t *testing.T) {
 				t.Fatalf("interrupted enrollment must preserve a pending operator-reconciliation record: %+v", records)
 			}
 		})
+	}
+}
+
+func TestDynamicRegistrationWithoutSigningKeyLeavesNoAgentRecord(t *testing.T) {
+	ctx := context.Background()
+	db, server, _, cached := newRegistrationFixture(t, true)
+	if err := db.WithContext(ctx).Where("name = ?", consts.SettingNameAgentSecretKey).Delete(&model.Setting{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	delete(cached.values, consts.SettingKeyPrefix+consts.SettingNameAgentSecretKey)
+	delete(cached.values, "agent:agent_secret_key")
+
+	var before int64
+	db.WithContext(ctx).Model(&registrationCaseAgent{}).Count(&before)
+	response, err := server.Register(ctx, &agentv1.RegisterRequest{RegistrationToken: syntheticRegistrationToken, AgentName: "no-signing-key"})
+	if response != nil || status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("expected FailedPrecondition, got %+v %v", response, err)
+	}
+	var after int64
+	db.WithContext(ctx).Model(&registrationCaseAgent{}).Count(&after)
+	if after != before {
+		t.Fatalf("failed registration left %d orphan agent records", after-before)
 	}
 }

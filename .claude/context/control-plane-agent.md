@@ -101,7 +101,7 @@ internal/agent/
 |------|------|------|
 | Agent → 控制平面 | gRPC `Register` | 注册 + 上报能力 |
 | Agent → 控制平面 | gRPC `Heartbeat` stream | 周期心跳 / 容量 |
-| 控制平面 → Agent | Kafka (Nova) | 任务派发 |
+| 控制平面 → Agent | NATS JetStream (Nova) | 任务派发 |
 | Agent → 控制平面 | gRPC `StreamJobStatus` | 状态回流 |
 | Agent → 控制平面 | gRPC `StreamLog` | 实时日志（`pkg/logstream`） |
 | Agent → 控制平面 | HTTP（控制平面 SSE） | 极少数浏览器直推场景 |
@@ -114,7 +114,7 @@ gRPC 拦截器（`internal/shared/grpc/`）：tracing、auth、recover、log、m
 internal/shared/
 ├── convert/         # 类型转换工具
 ├── dsl/             # 流水线表达式 DSL
-├── executor/        # 步骤执行（shell / plugin / http / unified） + Kafka publisher
+├── executor/        # 步骤执行（shell / plugin / http / unified） + NATS publisher
 ├── grpc/            # gRPC server / client 封装 + 拦截器
 ├── notify/          # 11 通道通知系统
 ├── pipeline/        # 流水线执行引擎核心
@@ -129,7 +129,7 @@ internal/shared/
 
 | 包 | 职责 |
 |----|------|
-| `pkg/nova` | Kafka 任务队列（时间轮、优先级、批量、延迟） |
+| `pkg/nova` | NATS JetStream 任务队列（时间轮、优先级、批量、延迟） |
 | `pkg/plugin` | 插件框架（12 类型、生命周期、Action 路由、TOML 热加载） |
 | `pkg/plugins` | 内置插件实现 |
 | `pkg/cron` | 分布式 Cron（Redis `SET NX` 去重） |
@@ -138,7 +138,7 @@ internal/shared/
 | `pkg/safe` | `SafelyGo`、panic recover、defer 工具 |
 | `pkg/cache` | 本地 / Redis 二级缓存 |
 | `pkg/database` | GORM 初始化、健康检查 |
-| `pkg/mq` | Kafka 抽象 |
+| `pkg/mq` | 消息队列客户端（`pkg/mq/nats`：NATS JetStream 生产者 / 消费者） |
 | `pkg/taskqueue` | 任务队列底层接口（被 nova 使用） |
 | `pkg/logstream` | 日志流（Agent → 控制平面 → 前端） |
 | `pkg/scm` | Git 操作（clone / checkout / push） |
@@ -203,7 +203,7 @@ cmd/arcentra-agent/wire.go
 
 1. 加载配置
 2. 初始化 logger / trace / metrics
-3. 初始化 GORM / Redis / Kafka 客户端
+3. 初始化 GORM / Redis / NATS 客户端
 4. Wire 构建所有 service / repo / process / router
 5. 启动 cron / nova worker（控制平面消费部分管理任务） / pprof
 6. 启动 HTTP / gRPC server

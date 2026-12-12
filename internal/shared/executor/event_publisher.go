@@ -28,7 +28,7 @@ type EventPublisher interface {
 }
 
 // LogEventPublisher is a fallback publisher that writes events to structured
-// logs when Kafka (or other transport) is not configured.
+// logs when NATS (or other transport) is not configured.
 type LogEventPublisher struct{}
 
 // Publish logs the event at debug level.

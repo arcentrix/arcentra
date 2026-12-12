@@ -41,10 +41,18 @@ func buildPipelineExtensions(execCtx *ExecutionContext) map[string]any {
 	if execCtx == nil || execCtx.Pipeline == nil {
 		return nil
 	}
-	return map[string]any{
+	extensions := map[string]any{
 		"pipelineNamespace": execCtx.Pipeline.Namespace,
 		"pipelineVersion":   execCtx.Pipeline.Version,
 	}
+	// 带上流水线 ID 和运行 ID，状态订阅据此精确匹配，避免同名命名空间的流水线互相串
+	if execCtx.PipelineIDRef != "" {
+		extensions["pipelineID"] = execCtx.PipelineIDRef
+	}
+	if execCtx.PipelineRunID != "" {
+		extensions["pipelineRunID"] = execCtx.PipelineRunID
+	}
+	return extensions
 }
 
 func buildJobSubject(execCtx *ExecutionContext, jobName string) string {

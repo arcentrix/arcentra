@@ -50,7 +50,7 @@
 
 - 跨表事务是否通过 `repo.Tx(ctx, func(txRepo *Repositories) error { ... })` 封装？
 - 是否避免在 service 层直接 `db.Transaction(...)`？
-- 事务内是否避免外部 IO（HTTP / Kafka / gRPC），如果需要要异步触发（outbox）？
+- 事务内是否避免外部 IO（HTTP / NATS / gRPC），如果需要要异步触发（outbox）？
 
 ### 5. Service 层
 

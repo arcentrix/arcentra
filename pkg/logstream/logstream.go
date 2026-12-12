@@ -22,7 +22,7 @@ import (
 // MaxEventIDLength 限制构建日志事件标识的最大字节数
 const MaxEventIDLength = 128
 
-// BuildLogMessage 表示通过 Kafka 传递的构建日志
+// BuildLogMessage 表示通过 NATS 传递的构建日志
 type BuildLogMessage struct {
 	// EventID 在首次持久化前生成，并在所有发布重试中保持不变
 	EventID       string `json:"eventId,omitempty"`

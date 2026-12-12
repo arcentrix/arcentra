@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/arcentrix/arcentra/pkg/logstream"
-	"github.com/arcentrix/arcentra/pkg/mq/kafka"
+	mqnats "github.com/arcentrix/arcentra/pkg/mq/nats"
 	"github.com/bytedance/sonic"
 	"github.com/google/uuid"
 )
@@ -32,62 +32,22 @@ type LogPublisher interface {
 	Publish(ctx context.Context, msg *logstream.BuildLogMessage) error
 }
 
-// KafkaLogPublisher publishes build logs to Kafka.
-type KafkaLogPublisher struct {
-	producer *kafka.Producer
+// NATSLogPublisher 把构建日志发布到 NATS
+type NATSLogPublisher struct {
+	producer *mqnats.Producer
 }
 
-// NewKafkaLogPublisher creates a Kafka log publisher from Kafka config.
-func NewKafkaLogPublisher(cfg kafka.Config, clientID string) (*KafkaLogPublisher, error) {
-	clientOptions := []kafka.Option{
-		kafka.WithSecurityProtocol(cfg.SecurityProtocol),
-		kafka.WithSaslMechanism(cfg.Sasl.Mechanism),
-		kafka.WithSaslUsername(cfg.Sasl.Username),
-		kafka.WithSaslPassword(cfg.Sasl.Password),
-		kafka.WithSslCaFile(cfg.Ssl.CaFile),
-		kafka.WithSslCertFile(cfg.Ssl.CertFile),
-		kafka.WithSslKeyFile(cfg.Ssl.KeyFile),
-		kafka.WithSslPassword(cfg.Ssl.Password),
-	}
-
-	producer, err := kafka.NewProducer(
-		cfg.BootstrapServers,
-		clientID,
-		kafka.WithProducerOptions(clientOptions...),
-		kafka.WithProducerAcks(cfg.Acks),
-		kafka.WithProducerRetries(cfg.Retries),
-		kafka.WithProducerCompression(cfg.Compression),
-	)
+// NewNATSLogPublisher 用 NATS 配置创建构建日志发布者
+func NewNATSLogPublisher(cfg mqnats.Config, clientID string) (*NATSLogPublisher, error) {
+	producer, err := mqnats.NewProducer(cfg, clientID)
 	if err != nil {
-		return nil, fmt.Errorf("create kafka log producer: %w", err)
+		return nil, fmt.Errorf("create nats log producer: %w", err)
 	}
-
-	return &KafkaLogPublisher{producer: producer}, nil
+	return &NATSLogPublisher{producer: producer}, nil
 }
 
-func convertKafkaConfig(cfg kafka.Config) kafka.Config {
-	return kafka.Config{
-		BootstrapServers: cfg.BootstrapServers,
-		Acks:             cfg.Acks,
-		Retries:          cfg.Retries,
-		Compression:      cfg.Compression,
-		SecurityProtocol: cfg.SecurityProtocol,
-		Sasl: kafka.SaslConfig{
-			Mechanism: cfg.Sasl.Mechanism,
-			Username:  cfg.Sasl.Username,
-			Password:  cfg.Sasl.Password,
-		},
-		Ssl: kafka.SslConfig{
-			CaFile:   cfg.Ssl.CaFile,
-			CertFile: cfg.Ssl.CertFile,
-			KeyFile:  cfg.Ssl.KeyFile,
-			Password: cfg.Ssl.Password,
-		},
-	}
-}
-
-// Publish sends a build log message to Kafka.
-func (p *KafkaLogPublisher) Publish(ctx context.Context, msg *logstream.BuildLogMessage) error {
+// Publish 发布一条构建日志，等待 JetStream 持久化确认
+func (p *NATSLogPublisher) Publish(ctx context.Context, msg *logstream.BuildLogMessage) error {
 	if p == nil || p.producer == nil || msg == nil {
 		return fmt.Errorf("build log producer and message are required")
 	}
@@ -95,11 +55,11 @@ func (p *KafkaLogPublisher) Publish(ctx context.Context, msg *logstream.BuildLog
 	if err != nil {
 		return fmt.Errorf("marshal build log message: %w", err)
 	}
-	return p.producer.Producer(ctx, buildLogsTopic, msg.BuildLogKey(), payload, nil)
+	return p.producer.Publish(ctx, buildLogsTopic, msg.BuildLogKey(), payload, nil)
 }
 
-// Close closes the Kafka producer.
-func (p *KafkaLogPublisher) Close() {
+// Close 关闭 NATS 生产者
+func (p *NATSLogPublisher) Close() {
 	if p == nil || p.producer == nil {
 		return
 	}

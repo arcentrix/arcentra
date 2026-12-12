@@ -38,10 +38,8 @@ const (
 	DefaultDelaySlotDuration = time.Hour
 	// DefaultAutoCommit is the default auto-commit setting
 	DefaultAutoCommit = false
-	// DefaultSessionTimeout is the default session timeout in milliseconds
-	DefaultSessionTimeout = 30000
-	// DefaultMaxPollInterval is the default maximum poll interval in milliseconds
-	DefaultMaxPollInterval = 300000
+	// DefaultAckWait 默认确认超时，处理中的消息会定期续期
+	DefaultAckWait = 30 * time.Second
 
 	// PriorityHighSuffix is the suffix for high priority queues
 	PriorityHighSuffix = "_PRIORITY_HIGH"
@@ -58,8 +56,7 @@ type TaskQueueConfig struct {
 	DelaySlotCount    int    `mapstructure:"delaySlotCount"`
 	DelaySlotDuration int    `mapstructure:"delaySlotDuration"`
 	AutoCommit        bool   `mapstructure:"autoCommit"`
-	SessionTimeout    int    `mapstructure:"sessionTimeout"`
-	MaxPollInterval   int    `mapstructure:"maxPollInterval"`
+	AckWait           int    `mapstructure:"ackWait"`
 	MessageFormat     string `mapstructure:"messageFormat"`
 	MessageCodec      string `mapstructure:"messageCodec"`
 }
@@ -112,8 +109,6 @@ func NewTaskQueue(opts ...QueueOption) (TaskQueue, error) {
 		DelaySlotCount:    DefaultDelaySlotCount,
 		DelaySlotDuration: DefaultDelaySlotDuration,
 		AutoCommit:        DefaultAutoCommit,
-		SessionTimeout:    DefaultSessionTimeout,
-		MaxPollInterval:   DefaultMaxPollInterval,
 		messageFormat:     MessageFormatJSON, // Default to JSON
 		messageCodec:      DefaultMessageCodec,
 	}
@@ -125,7 +120,7 @@ func NewTaskQueue(opts ...QueueOption) (TaskQueue, error) {
 
 	// Validate required configuration
 	if config.Provider == "" {
-		return nil, fmt.Errorf("broker type is required, use WithKafka or WithRocketMQ")
+		return nil, fmt.Errorf("broker type is required, use WithNATS")
 	}
 
 	if config.GroupID == "" {
@@ -142,8 +137,8 @@ func NewTaskQueue(opts ...QueueOption) (TaskQueue, error) {
 	var err error
 
 	switch config.Provider {
-	case QueueProviderKafka:
-		broker, delayManager, err = newKafkaBroker(config)
+	case QueueProviderNATS:
+		broker, delayManager, err = newNATSBroker(config)
 	default:
 		return nil, fmt.Errorf("unsupported queue type: %s", config.Provider)
 	}
@@ -156,8 +151,8 @@ func NewTaskQueue(opts ...QueueOption) (TaskQueue, error) {
 
 	// Get actual topic prefix
 	topicPrefix := config.TopicPrefix
-	if config.kafkaConfig != nil && config.kafkaConfig.TopicPrefix != "" {
-		topicPrefix = config.kafkaConfig.TopicPrefix
+	if config.natsConfig != nil && config.natsConfig.TopicPrefix != "" {
+		topicPrefix = config.natsConfig.TopicPrefix
 	}
 	topicPrefix = normalizeQueuePrefix(topicPrefix)
 

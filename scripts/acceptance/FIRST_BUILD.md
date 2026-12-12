@@ -6,7 +6,7 @@ build guide. Never use the CI-only credentials or loopback repository in a real
 installation. No step here grants permission to change production credentials,
 network policy or privileges.
 
-1. Prepare your approved MySQL, Redis, Kafka and object-storage services, private
+1. Prepare your approved MySQL, Redis, NATS (JetStream enabled) and object-storage services, private
    Control/Agent configuration, verified TLS, and built Control, Agent, CLI and
    frontend versions. Put the existing **Linux Go 1.25.6**, Git, Python 3 and shell
    on the Agent PATH. Stop if a prerequisite is missing; this sample never installs
@@ -18,10 +18,13 @@ network policy or privileges.
    /path/to/private-control.toml --username YOUR_SELECTED_ACCOUNT`, restart Control
    and sign in again. Ordinary registration does not grant administrator rights.
 3. As that administrator, configure the default object store through the existing
-   `/api/v1/storage/configs` API and Agent signing configuration through
+   `/api/v1/storage/configs` API and Agent signing, either by running
+   `arcentra-cli agent-signing-key --conf /path/to/private-control.toml` (generates
+   a random key only when none exists) or through
    `/api/v1/settings/AGENT_SECRET_KEY`, then restart Control as documented for
    startup-bound configuration. Supply only values already approved for that
-   installation. Saving configuration alone does not prove connectivity.
+   installation. `migrate` seeds `AGENT_AUTO_APPROVE` as off, so new Agents wait
+   for approval. Saving configuration alone does not prove connectivity.
 4. Use **Models → Agents** to create an enrollment token. Start the Agent with its
    approved private configuration, verified Control TLS and private identity
    directory. Review and explicitly approve the pending Agent in the Agent UI.

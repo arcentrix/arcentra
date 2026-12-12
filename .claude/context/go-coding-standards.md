@@ -107,7 +107,7 @@ log.Infow(ctx, "pipeline submitted",
 
 - **统一使用 `sonic`**，禁止 `encoding/json`
 - JSON 字段命名使用驼峰：`json:"createdAt"`、`json:"pipelineID"`
-- gRPC / Kafka 入站出站使用 protobuf（`api/**/*.proto`，生成代码在 `api/**/*.pb.go`，不可手编辑）
+- gRPC / NATS 入站出站使用 protobuf（`api/**/*.proto`，生成代码在 `api/**/*.pb.go`，不可手编辑）
 - 数据库层使用 GORM，JSON 列推荐 `gorm.io/datatypes.JSON` + sonic 编解码
 
 ## 错误处理规范
@@ -177,7 +177,7 @@ delete(runs, id)
 - 时间字段必须明确单位与时区
 - 数据库列：`timestamp`（UTC），`created_at` / `updated_at`（带 `ON UPDATE CURRENT_TIMESTAMP`）
 - Go 内部：`time.Time`，避免 `int64` 时间戳
-- 跨进程协议（proto / Kafka）：使用 `int64 createdAtMs` / `tsMicros`，明确单位后缀
+- 跨进程协议（proto / NATS）：使用 `int64 createdAtMs` / `tsMicros`，明确单位后缀
 
 ## 测试规范
 
@@ -198,7 +198,7 @@ delete(runs, id)
 - 失败必须 `t.Fatal` / `t.Fatalf`
 - 测试入口跑 `go test -race -count=1 ./...`，竞争检测必须开启
 - 第三方测试库（如 testify）可使用但不滥用
-- 集成式测试（涉及 GORM、Kafka、gRPC）放在对应包的 `*_integration_test.go` 并用 build tag 隔离
+- 集成式测试（涉及 GORM、NATS、gRPC）放在对应包的 `*_integration_test.go` 并用 build tag 隔离
 
 ## 代码生成边界
 

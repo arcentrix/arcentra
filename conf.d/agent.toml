@@ -34,7 +34,7 @@ id = "31t3aZMDg"
 name = "agent-001"
 # heartbeat interval in seconds
 interval = 60
-# Current Kafka worker is serial; 0 defaults to 1, values above 1 are rejected
+# Current NATS worker is serial; 0 defaults to 1, values above 1 are rejected
 maxConcurrentJobs = 1
 # job timeout in seconds
 jobTimeout = 3600
@@ -128,7 +128,7 @@ path = "/metrics"
 
 # log configuration
 [log]
-# support stdout, file, kafka
+# support stdout, file
 output = "stdout"
 # log level: DEBUG INFO WARNING ERROR FATAL
 level = "DEBUG"
@@ -143,35 +143,34 @@ rotateNum = 3
 # unit: MB
 rotateSize = 256
 
-[messageQueue.kafka]
-# kafka bootstrap servers
-bootstrapServers = "127.0.0.1:9092"
-# acks: all, 1, 0
-acks = "all"
-# retries
-retries = 3
-# compression: snappy, gzip, lz4, zstd
-compression = "zstd"
-# security protocol: PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL
-securityProtocol = "SASL_PLAINTEXT"
-
-[messageQueue.kafka.sasl]
-# mechanism: PLAIN, SCRAM-SHA-256, SCRAM-SHA-512
-mechanism = "PLAIN"
-# sasl username
-username = "admin"
-# sasl password
-password = "CHANGE_ME_KAFKA_PASSWORD"
-
-[messageQueue.kafka.ssl]
-# ssl ca file
-caFile = ""
-# ssl cert file
-certFile = ""
-# ssl key file
-keyFile = ""
-# ssl password
+[messageQueue.nats]
+# NATS server URL(s), comma separated; JetStream must be enabled (nats-server -js)
+url = "nats://127.0.0.1:4222"
+# optional auth: username/password, token, credsFile (JWT) or nkeySeedFile
+username = ""
 password = ""
+token = ""
+credsFile = ""
+nkeySeedFile = ""
+# connect timeout in seconds
+connectTimeout = 5
+
+[messageQueue.nats.tls]
+caFile = ""
+certFile = ""
+keyFile = ""
+
+[messageQueue.nats.stream]
+# JetStream stream holding every arcentra subject; created on first connect if absent
+name = "ARCENTRA"
+subjectPrefix = "arcentra"
+# retention in hours (-1 keeps messages until maxBytesMB is reached)
+maxAgeHours = 168
+# max stream size in MB, 0 means unlimited
+maxBytesMB = 0
+replicas = 1
+# storage: file or memory
+storage = "file"
 
 # http configuration
 [http]
@@ -226,17 +225,15 @@ writeTimeout = 10
 
 [taskQueue]
 # Task queue configuration
-provider = "kafka"
+provider = "nats"
 # DelaySlotCount: delay slot count
 delaySlotCount = 24
 # DelaySlotDuration: delay slot duration in seconds
 delaySlotDuration = 3600
-# AutoCommit: kafka enable auto commit
+# AutoCommit: ack messages as soon as they are received (false acks after processing)
 autoCommit = false
-# SessionTimeout: kafka session timeout in milliseconds
-sessionTimeout = 30000
-# MaxPollInterval: kafka max poll interval in milliseconds
-maxPollInterval = 300000
+# AckWait: seconds before an unacked message is redelivered; in-flight messages are kept alive automatically
+ackWait = 30
 # Task envelopes support json or sonic (JSON-compatible); default: sonic
 messageFormat = "sonic"
 # Optional codec override: json or sonic; both fields are validated

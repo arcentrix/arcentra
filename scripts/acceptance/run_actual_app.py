@@ -79,7 +79,7 @@ GO_ENV = {"GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOWORK": 
           "GOENV": "off", "CGO_ENABLED": "0", "GOTELEMETRY": "off", "GOMAXPROCS": "2"}
 DEPENDENCIES = {
     "ARCENTRA_TEST_MYSQL_DSN": "root:ci-only-mysql-password@tcp(127.0.0.1:13306)/arcentra_acceptance?charset=utf8mb4&parseTime=True&loc=UTC",
-    "ARCENTRA_TEST_KAFKA_BROKERS": "127.0.0.1:19092",
+    "ARCENTRA_TEST_NATS_URL": "nats://127.0.0.1:14222",
     "ARCENTRA_TEST_REDIS_ADDRESS": "127.0.0.1:16379",
     "ARCENTRA_TEST_S3_ENDPOINT": "http://127.0.0.1:19000",
     "ARCENTRA_TEST_S3_ACCESS_KEY": "ci-only-s3-user",
@@ -1451,16 +1451,12 @@ def common_config(root, name):
     return f'''[http]
 host = "127.0.0.1"
 port = {18080 if name == "control" else 18081}
-[messageQueue.kafka]
-bootstrapServers = "127.0.0.1:19092"
-securityProtocol = "PLAINTEXT"
-acks = "all"
-compression = "none"
+[messageQueue.nats]
+url = "nats://127.0.0.1:14222"
 [taskQueue]
-provider = "kafka"
+provider = "nats"
 autoCommit = false
-sessionTimeout = 10000
-maxPollInterval = 300000
+ackWait = 10
 delaySlotCount = 2
 delaySlotDuration = 60
 messageFormat = "sonic"

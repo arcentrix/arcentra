@@ -345,7 +345,7 @@ func containerAcceptanceArtifactChain(t *testing.T, f *controllerWorkerFixture, 
 		}
 		containerAcceptanceRemoved(t, f, owner)
 	}
-	// Re-deliver both original Kafka jobs after ACK recovery. Commit proves each
+	// Re-deliver both original NATS jobs after ACK recovery. Commit proves each
 	// duplicate was handled; immutable outcomes and upload counts prove no rerun.
 	for _, task := range []nova.Task{producerTask, consumerTask} {
 		if _, err := f.producer.Enqueue(&task, nova.Queue(taskpayload.AgentQueue(f.conf.Agent.ID))); err != nil {
@@ -370,7 +370,7 @@ func containerAcceptanceArtifactChain(t *testing.T, f *controllerWorkerFixture, 
 	if uploadCount != 4 {
 		t.Fatalf("ACK loss or duplicate task repeated actual S3 uploads: %d", uploadCount)
 	}
-	t.Log("real Process-created source-SHA/input-manifest-pinned container A -> hash/size-bound registered S3 artifacts -> fresh container B verified byte-for-byte, including binary data and allowed nonzero shell exit; distinct claims/session/workspaces, seal/cleanup/terminal-before-staging, private-file isolation, both committed ACK losses and duplicate Kafka deliveries verified")
+	t.Log("real Process-created source-SHA/input-manifest-pinned container A -> hash/size-bound registered S3 artifacts -> fresh container B verified byte-for-byte, including binary data and allowed nonzero shell exit; distinct claims/session/workspaces, seal/cleanup/terminal-before-staging, private-file isolation, both committed ACK losses and duplicate NATS deliveries verified")
 }
 
 func containerAcceptanceArtifactStep(name, action string, args map[string]any) *spec.Step {

@@ -22,7 +22,7 @@ import (
 
 	"github.com/arcentrix/arcentra/internal/control/repo"
 	"github.com/arcentrix/arcentra/pkg/log"
-	"github.com/arcentrix/arcentra/pkg/mq/kafka"
+	mqnats "github.com/arcentrix/arcentra/pkg/mq/nats"
 	"github.com/arcentrix/arcentra/pkg/ws"
 	"github.com/bytedance/sonic"
 	"github.com/fasthttp/websocket"
@@ -61,7 +61,7 @@ type WSHandle struct {
 	hub         ws.Hub
 	logAgg      *LogAggregator
 	stepRunRepo repo.IStepRunRepository
-	kafkaCfg    kafka.Config
+	natsCfg     mqnats.Config
 
 	logMu   sync.Mutex
 	logSubs map[string]*logSubscription
@@ -72,12 +72,12 @@ type WSHandle struct {
 	statusStop    chan struct{}
 }
 
-func NewWSHandle(hub ws.Hub, logAgg *LogAggregator, stepRunRepo repo.IStepRunRepository, kafkaCfg kafka.Config) *WSHandle {
+func NewWSHandle(hub ws.Hub, logAgg *LogAggregator, stepRunRepo repo.IStepRunRepository, natsCfg mqnats.Config) *WSHandle {
 	return &WSHandle{
 		hub:         hub,
 		logAgg:      logAgg,
 		stepRunRepo: stepRunRepo,
-		kafkaCfg:    kafkaCfg,
+		natsCfg:     natsCfg,
 		logSubs:     make(map[string]*logSubscription),
 		statusSubs:  make(map[string]*statusSubscription),
 		statusStop:  make(chan struct{}),

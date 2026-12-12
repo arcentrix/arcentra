@@ -460,7 +460,7 @@ func containerAcceptanceRetryApproval(t *testing.T, f *controllerWorkerFixture, 
 	if t.Failed() {
 		return
 	}
-	t.Log("durable retry approval actual Process/Kafka/TLS Agent/MySQL/containerd/S3 verified: pending task-free pinned SHA and input evidence, two-voter finite plan, duplicate vote and admission ACK replay, cancellation and revoked-successor denial, exact cleanup")
+	t.Log("durable retry approval actual Process/NATS/TLS Agent/MySQL/containerd/S3 verified: pending task-free pinned SHA and input evidence, two-voter finite plan, duplicate vote and admission ACK replay, cancellation and revoked-successor denial, exact cleanup")
 }
 
 func submitContainerApproval(t *testing.T, f *controllerWorkerFixture, cfg *realContainerSettings, actor string, policy *retryapproval.Policy, jobs []*spec.Job) *model.PipelineRun {

@@ -158,7 +158,7 @@ func NewExecutorManagerWithDefaultsAndEvents(
 	if publisher != nil {
 		manager.SetEventPublisher(publisher, BuildEventEmitterConfig(appConf))
 	}
-	logPublisher, err := NewReliableKafkaLogPublisher(convertKafkaConfig(appConf.MessageQueue.Kafka), "arcentra-executor", appConf.LogSpool, "./data/build-log-spool/executor")
+	logPublisher, err := NewReliableNATSLogPublisher(appConf.MessageQueue.NATS, "arcentra-executor", appConf.LogSpool, "./data/build-log-spool/executor")
 	if err != nil {
 		log.Warnw("failed to create durable log publisher", "error", err)
 		manager.SetLogPublisher(&UnavailableLogPublisher{Cause: err})

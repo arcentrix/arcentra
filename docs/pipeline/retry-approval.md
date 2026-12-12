@@ -133,7 +133,7 @@ Ordinary tests cover canonical binding, live authorization, UI scope/preflight,
 fixed waiting budgets, cancellation and replay. Dedicated disposable MySQL tests
 exercise actual row-lock/current-read contention with both repository predicates
 and the full service authorization graph. The existing privileged container
-acceptance runs real Process → Kafka → authenticated TLS Agent → MySQL →
+acceptance runs real Process → NATS JetStream → authenticated TLS Agent → MySQL →
 containerd → S3 with synthetic voters and inputs. An acceptance-only SDK observer
 records exact container/task creation and init-start RPC attempts without
 changing them, proving no such calls across pending/canceled lifecycles and

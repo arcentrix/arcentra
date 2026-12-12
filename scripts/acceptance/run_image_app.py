@@ -83,7 +83,7 @@ class ImageFixture(actual.Fixture):
     def write_control_configuration(self, jwt_secret):
         content = actual.control_config(Path('/var/lib/arcentra'), jwt_secret)
         content = content.replace('host = "127.0.0.1"', 'host = "0.0.0.0"')
-        for old, new in (('127.0.0.1:19092', 'kafka:9092'), ('127.0.0.1:13306', 'mysql:3306'),
+        for old, new in (('127.0.0.1:14222', 'nats:4222'), ('127.0.0.1:13306', 'mysql:3306'),
                          ('127.0.0.1:16379', 'redis:6379'), ('/var/lib/arcentra/server.pem', '/conf.d/server.pem'),
                          ('/var/lib/arcentra/server.key', '/conf.d/server.key')):
             content = content.replace(old, new)
@@ -109,7 +109,7 @@ level = "INFO"
     def write_agent_configuration(self, registration_token):
         content = actual.agent_config(Path('/var/lib/arcentra'), registration_token)
         for old, new in (('host = "127.0.0.1"', 'host = "0.0.0.0"'),
-                         ('127.0.0.1:19092', 'kafka:9092'), ('127.0.0.1:19090', 'control:19090'),
+                         ('127.0.0.1:14222', 'nats:4222'), ('127.0.0.1:19090', 'control:19090'),
                          ('/var/lib/arcentra/ca.pem', '/conf.d/ca.pem')):
             content = content.replace(old, new)
         self.write_private('image-agent-config/agent.toml', content)

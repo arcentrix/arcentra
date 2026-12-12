@@ -206,7 +206,7 @@ func startContainerAcceptanceWorkerObserved(ctx context.Context, conf *config.Ag
 	if err != nil {
 		return nil, err
 	}
-	options := []nova.QueueOption{nova.WithMessageCodec(codec), nova.WithTopicPrefix(taskpayload.AgentTopicPrefix(conf.Agent.ID)), nova.WithGroupID("arcentra-agent-" + conf.Agent.ID), nova.WithKafka(conf.MessageQueue.Kafka.BootstrapServers, nova.WithKafkaAuth("PLAINTEXT", "", "", ""), nova.WithKafkaAutoCommit(false), nova.WithKafkaSessionTimeout(qcfg.SessionTimeout), nova.WithKafkaMaxPollInterval(qcfg.MaxPollInterval), nova.WithKafkaDelaySlots(qcfg.DelaySlotCount, time.Duration(qcfg.DelaySlotDuration)*time.Second))}
+	options := []nova.QueueOption{nova.WithMessageCodec(codec), nova.WithTopicPrefix(taskpayload.AgentTopicPrefix(conf.Agent.ID)), nova.WithGroupID("arcentra-agent-" + conf.Agent.ID), nova.WithNATS(conf.MessageQueue.NATS, nova.WithNATSAutoCommit(false), nova.WithNATSAckWait(time.Duration(qcfg.AckWait)*time.Second), nova.WithNATSDelaySlots(qcfg.DelaySlotCount, time.Duration(qcfg.DelaySlotDuration)*time.Second))}
 	queue, err := nova.NewTaskQueue(options...)
 	if err != nil {
 		return nil, err
