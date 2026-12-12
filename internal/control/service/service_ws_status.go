@@ -22,7 +22,7 @@ import (
 
 	"github.com/arcentrix/arcentra/internal/control/model"
 	"github.com/arcentrix/arcentra/pkg/log"
-	"github.com/arcentrix/arcentra/pkg/mq/kafka"
+	mqnats "github.com/arcentrix/arcentra/pkg/mq/nats"
 	"github.com/arcentrix/arcentra/pkg/safe"
 	"github.com/arcentrix/arcentra/pkg/ws"
 	"github.com/bytedance/sonic"
@@ -35,7 +35,6 @@ type statusSubscription struct {
 var (
 	statusTopic = "EVENT_PIPELINE"
 	clientID    = "arcentra-ws-status"
-	groupID     = "arcentra-ws-status"
 )
 
 func (h *WSHandle) handleStatus(conn ws.Conn, action string, params WSParams) error {
@@ -88,31 +87,14 @@ func (h *WSHandle) startStatusConsumer() {
 }
 
 func (h *WSHandle) consumeStatusEvents() {
-	if h.kafkaCfg.BootstrapServers == "" {
+	if !h.natsCfg.Enabled() {
 		return
 	}
 
-	clientOptions := []kafka.Option{
-		kafka.WithSecurityProtocol(h.kafkaCfg.SecurityProtocol),
-		kafka.WithSaslMechanism(h.kafkaCfg.Sasl.Mechanism),
-		kafka.WithSaslUsername(h.kafkaCfg.Sasl.Username),
-		kafka.WithSaslPassword(h.kafkaCfg.Sasl.Password),
-		kafka.WithSslCaFile(h.kafkaCfg.Ssl.CaFile),
-		kafka.WithSslCertFile(h.kafkaCfg.Ssl.CertFile),
-		kafka.WithSslKeyFile(h.kafkaCfg.Ssl.KeyFile),
-		kafka.WithSslPassword(h.kafkaCfg.Ssl.Password),
-	}
-
-	consumer, err := kafka.NewConsumer(
-		h.kafkaCfg.BootstrapServers,
-		statusTopic,
-		clientID,
-		kafka.WithConsumerGroupID(groupID),
-		kafka.WithConsumerOptions(clientOptions...),
-		kafka.WithConsumerAutoOffsetReset("earliest"),
-	)
+	// 不设消费组：每个控制面实例都收到全部状态事件，再推给自己持有的 WebSocket 连接
+	consumer, err := mqnats.NewConsumer(h.natsCfg, clientID, mqnats.WithConsumerAutoOffsetReset(mqnats.OffsetLatest))
 	if err != nil {
-		log.Warnw("failed to create kafka status consumer", "error", err)
+		log.Warnw("failed to create nats status consumer", "error", err)
 		return
 	}
 	defer func() { _ = consumer.Close() }()

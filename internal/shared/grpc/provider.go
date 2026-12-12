@@ -19,6 +19,7 @@ import (
 	"github.com/arcentrix/arcentra/internal/control/service"
 	"github.com/arcentrix/arcentra/internal/shared/grpc/interceptor"
 	"github.com/arcentrix/arcentra/pkg/cache"
+	mqnats "github.com/arcentrix/arcentra/pkg/mq/nats"
 	"github.com/google/wire"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
@@ -37,7 +38,7 @@ func ProvideGrpcServer(
 	repos *repo.Repositories,
 	c cache.ICache,
 	mysqlDB *gorm.DB,
-	kafkaSettings service.KafkaSettings,
+	natsCfg mqnats.Config,
 ) (*ServerWrapper, error) {
 	server, err := NewGrpcServer(*cfg)
 	if err != nil {
@@ -56,7 +57,7 @@ func ProvideGrpcServer(
 		redisClient = rc.GetClient()
 	}
 
-	server.Register(services, redisClient, mysqlDB, kafkaSettings)
+	server.Register(services, redisClient, mysqlDB, natsCfg)
 	return server, nil
 }
 

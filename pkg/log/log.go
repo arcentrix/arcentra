@@ -46,15 +46,13 @@ func ProvideLogger(conf *Conf) (*Logger, error) {
 
 // Conf holds Conf configuration options.
 type Conf struct {
-	Output       string
-	Path         string
-	Filename     string // 日志文件名，为空时使用默认值
-	Level        string
-	KeepHours    int // 日志保留天数（改为导出）
-	RotateSize   int // 单个日志文件最大大小（MB）
-	RotateNum    int // 保留的日志文件数量
-	KafkaBrokers string
-	KafkaTopic   string
+	Output     string
+	Path       string
+	Filename   string // 日志文件名，为空时使用默认值
+	Level      string
+	KeepHours  int // 日志保留天数（改为导出）
+	RotateSize int // 单个日志文件最大大小（MB）
+	RotateNum  int // 保留的日志文件数量
 }
 
 // SetDefaults 返回默认配置

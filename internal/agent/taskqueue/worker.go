@@ -78,8 +78,8 @@ func StartWorker(
 	if err := ValidateExecutionConfig(agentConf); err != nil {
 		return nil, err
 	}
-	cfg := agentConf.MessageQueue.Kafka
-	if cfg.BootstrapServers == "" {
+	cfg := agentConf.MessageQueue.NATS
+	if !cfg.Enabled() {
 		return nil, nil
 	}
 	queueCfg := agentConf.TaskQueue
@@ -131,14 +131,11 @@ func StartWorker(
 		nova.WithMessageCodec(codec),
 		nova.WithTopicPrefix(taskqueue.AgentTopicPrefix(agentConf.Agent.ID)),
 		nova.WithGroupID("arcentra-agent-" + agentConf.Agent.ID),
-		nova.WithKafka(cfg.BootstrapServers,
-			nova.WithKafkaAuth(cfg.SecurityProtocol, cfg.Sasl.Mechanism, cfg.Sasl.Username, cfg.Sasl.Password),
-			nova.WithKafkaSSL(cfg.Ssl.CaFile, cfg.Ssl.CertFile, cfg.Ssl.KeyFile, cfg.Ssl.Password),
-			nova.WithKafkaClientProgramName("arcentra-agent"),
-			nova.WithKafkaAutoCommit(queueCfg.AutoCommit),
-			nova.WithKafkaSessionTimeout(queueCfg.SessionTimeout),
-			nova.WithKafkaMaxPollInterval(queueCfg.MaxPollInterval),
-			nova.WithKafkaDelaySlots(queueCfg.DelaySlotCount, delaySlotDuration),
+		nova.WithNATS(cfg,
+			nova.WithNATSClientProgramName("arcentra-agent"),
+			nova.WithNATSAutoCommit(queueCfg.AutoCommit),
+			nova.WithNATSAckWait(time.Duration(queueCfg.AckWait)*time.Second),
+			nova.WithNATSDelaySlots(queueCfg.DelaySlotCount, delaySlotDuration),
 		),
 	}
 	queue, err := nova.NewTaskQueue(options...)

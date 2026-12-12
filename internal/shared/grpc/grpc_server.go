@@ -23,6 +23,8 @@ import (
 	"sync"
 	"time"
 
+	mqnats "github.com/arcentrix/arcentra/pkg/mq/nats"
+
 	"github.com/arcentrix/arcentra/internal/control/repo"
 	"github.com/arcentrix/arcentra/internal/control/service"
 	"github.com/arcentrix/arcentra/pkg/log"
@@ -120,12 +122,12 @@ func NewGrpcServer(cfg Conf) (*ServerWrapper, error) {
 func (s *ServerWrapper) Register(services *service.Services,
 	redisClient *redis.Client,
 	db *gorm.DB,
-	kafkaSettings service.KafkaSettings,
+	natsCfg mqnats.Config,
 ) {
 	agentv1.RegisterAgentServiceServer(s.svr, service.NewAgentServiceImpl(services.Agent, services.StorageRepo))
 	gatewayv1.RegisterGatewayServiceServer(s.svr, service.NewGatewayServiceImpl(repo.NewGatewayEventRepository(db)))
 	steprunv1.RegisterStepRunServiceServer(s.svr, service.NewStepRunServiceImpl(services.StepRunRepo))
-	s.streamService = service.NewStreamService(redisClient, db, kafkaSettings, services.LogAggregator)
+	s.streamService = service.NewStreamService(redisClient, db, natsCfg, services.LogAggregator)
 	streamv1.RegisterStreamServiceServer(s.svr, s.streamService)
 	pipelinev1.RegisterPipelineServiceServer(s.svr, service.NewPipelineServiceImpl(services))
 }

@@ -23,8 +23,8 @@ type QueueProvider string
 
 // QueueProvider constants define supported message queue providers.
 const (
-	QueueProviderKafka    QueueProvider = "kafka"
-	QueueProviderRocketMQ QueueProvider = "rocketmq"
+	// QueueProviderNATS 使用 NATS JetStream
+	QueueProviderNATS QueueProvider = "nats"
 )
 
 // MessageQueueBroker is the interface for message queue brokers
@@ -52,11 +52,3 @@ type Message struct {
 
 // MessageHandler is the function type for message handlers
 type MessageHandler func(ctx context.Context, msg *Message) error
-
-// BrokerConfig is the interface for broker configuration
-type BrokerConfig interface {
-	GetProvider() QueueProvider
-	GetBootstrapServers() string
-	GetGroupID() string
-	GetTopicPrefix() string
-}

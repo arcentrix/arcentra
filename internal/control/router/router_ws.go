@@ -24,7 +24,6 @@ import (
 func (rt *Router) wsRouter(r fiber.Router, auth fiber.Handler) {
 	// WebSocket
 	wsHub := ws.NewHub()
-	kafkaCfg := rt.AppConf.MessageQueue.Kafka
-	wsHandle := service.NewWSHandle(wsHub, rt.Services.LogAggregator, rt.Services.StepRunRepo, kafkaCfg)
+	wsHandle := service.NewWSHandle(wsHub, rt.Services.LogAggregator, rt.Services.StepRunRepo, rt.AppConf.MessageQueue.NATS)
 	r.Get("/ws", auth, ws.Handle(wsHub, wsHandle))
 }

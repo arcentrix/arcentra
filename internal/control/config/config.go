@@ -21,7 +21,7 @@ import (
 	"github.com/arcentrix/arcentra/internal/shared/deployment"
 	"github.com/arcentrix/arcentra/internal/shared/grpc"
 	"github.com/arcentrix/arcentra/pkg/http"
-	"github.com/arcentrix/arcentra/pkg/mq/kafka"
+	mqnats "github.com/arcentrix/arcentra/pkg/mq/nats"
 	"github.com/arcentrix/arcentra/pkg/nova"
 	"github.com/arcentrix/arcentra/pkg/retryapproval"
 	"github.com/arcentrix/arcentra/pkg/taskqueue"
@@ -42,7 +42,7 @@ type EventsConfig struct {
 }
 
 type MessageQueueConfig struct {
-	Kafka kafka.Config `mapstructure:"kafka"`
+	NATS mqnats.Config `mapstructure:"nats"`
 }
 
 type TaskQueueConfig struct {
@@ -50,8 +50,7 @@ type TaskQueueConfig struct {
 	DelaySlotCount    int    `mapstructure:"delaySlotCount"`
 	DelaySlotDuration int    `mapstructure:"delaySlotDuration"`
 	AutoCommit        bool   `mapstructure:"autoCommit"`
-	SessionTimeout    int    `mapstructure:"sessionTimeout"`
-	MaxPollInterval   int    `mapstructure:"maxPollInterval"`
+	AckWait           int    `mapstructure:"ackWait"`
 	MessageFormat     string `mapstructure:"messageFormat"`
 	MessageCodec      string `mapstructure:"messageCodec"`
 }
@@ -96,7 +95,7 @@ func NewConf(confDir string) (*AppConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	if conf.MessageQueue.Kafka.BootstrapServers != "" {
+	if conf.MessageQueue.NATS.Enabled() {
 		if _, err := taskqueue.ResolveMessageCodec(conf.TaskQueue.MessageFormat, conf.TaskQueue.MessageCodec); err != nil {
 			return nil, err
 		}

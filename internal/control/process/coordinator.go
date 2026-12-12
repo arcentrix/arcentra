@@ -30,7 +30,6 @@ import (
 	"github.com/arcentrix/arcentra/internal/shared/pipeline/spec"
 	"github.com/arcentrix/arcentra/internal/shared/pipeline/validation"
 	"github.com/arcentrix/arcentra/pkg/log"
-	"github.com/arcentrix/arcentra/pkg/mq/kafka"
 	"github.com/arcentrix/arcentra/pkg/retryapproval"
 	"github.com/arcentrix/arcentra/pkg/serde"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -266,7 +265,7 @@ func (rc *Coordinator) executeDAG(ctx context.Context) error {
 }
 
 // setupEventEmitter initialises the CloudEvents emitter so that
-// TaskFramework job/step events are actually published (to Kafka when
+// TaskFramework job/step events are actually published (to NATS when
 // configured, otherwise silently dropped).
 func (rc *Coordinator) setupEventEmitter(execCtx *pipeline.ExecutionContext) func() {
 	cfg := executor.EventEmitterConfig{
@@ -277,18 +276,13 @@ func (rc *Coordinator) setupEventEmitter(execCtx *pipeline.ExecutionContext) fun
 	if rc.engine.appConf == nil {
 		return func() {}
 	}
-	kafkaCfg := rc.engine.appConf.MessageQueue.Kafka
-	if kafkaCfg.BootstrapServers == "" {
+	natsCfg := rc.engine.appConf.MessageQueue.NATS
+	if !natsCfg.Enabled() {
 		// Fallback: log events instead of silently dropping them.
 		execCtx.SetEventEmitter(executor.NewEventEmitter(&executor.LogEventPublisher{}, cfg))
 		return func() {}
 	}
-	publisher, err := executor.NewKafkaPublisher(
-		kafkaCfg.BootstrapServers,
-		"arcentra-control-events",
-		"EVENT_PIPELINE",
-		kafka.WithProducerOptions(kafka.WithSecurityProtocol(kafkaCfg.SecurityProtocol), kafka.WithSaslMechanism(kafkaCfg.Sasl.Mechanism), kafka.WithSaslUsername(kafkaCfg.Sasl.Username), kafka.WithSaslPassword(kafkaCfg.Sasl.Password), kafka.WithSslCaFile(kafkaCfg.Ssl.CaFile), kafka.WithSslCertFile(kafkaCfg.Ssl.CertFile), kafka.WithSslKeyFile(kafkaCfg.Ssl.KeyFile), kafka.WithSslPassword(kafkaCfg.Ssl.Password)),
-	)
+	publisher, err := executor.NewNATSPublisher(natsCfg, "arcentra-control-events", "EVENT_PIPELINE")
 	if err != nil {
 		log.Warnw("failed to create event publisher, falling back to log", "error", err)
 		execCtx.SetEventEmitter(executor.NewEventEmitter(&executor.LogEventPublisher{}, cfg))
@@ -299,7 +293,7 @@ func (rc *Coordinator) setupEventEmitter(execCtx *pipeline.ExecutionContext) fun
 	return func() { _ = publisher.Close() }
 }
 
-// setupLogPublisher initialises a KafkaLogPublisher so that local steps
+// setupLogPublisher initialises a NATS log publisher so that local steps
 // executed on the control plane publish their logs to the BUILD_LOGS topic,
 // making them visible through the WebSocket log stream.
 func (rc *Coordinator) setupLogPublisher(execCtx *pipeline.ExecutionContext) {

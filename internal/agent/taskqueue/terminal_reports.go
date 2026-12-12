@@ -150,7 +150,7 @@ func withTerminalSecrets(ctx context.Context, conf *config.AgentConfig, job *tas
 		}
 	}
 	if conf != nil {
-		secrets = append(secrets, conf.Grpc.Token, conf.Grpc.RegistrationToken, conf.MessageQueue.Kafka.Sasl.Password, conf.MessageQueue.Kafka.Ssl.Password)
+		secrets = append(secrets, conf.Grpc.Token, conf.Grpc.RegistrationToken, conf.MessageQueue.NATS.Password, conf.MessageQueue.NATS.Token)
 		addEnv(conf.Agent.EnvVars)
 	}
 	if job != nil {

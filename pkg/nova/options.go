@@ -16,6 +16,8 @@ package nova
 
 import (
 	"time"
+
+	mqnats "github.com/arcentrix/arcentra/pkg/mq/nats"
 )
 
 // QueueOption is the interface for queue configuration options
@@ -23,29 +25,26 @@ type QueueOption func(*queueConfig)
 
 type queueConfig struct {
 	Provider          QueueProvider
-	BootstrapServers  string
 	GroupID           string
 	TopicPrefix       string
 	DelaySlotCount    int
 	DelaySlotDuration time.Duration
 	AutoCommit        bool
-	SessionTimeout    int
-	MaxPollInterval   int
+	AckWait           time.Duration
 	// Message format configuration
 	messageFormat MessageFormat
 	messageCodec  MessageCodec
 	// Broker-specific configuration
-	kafkaConfig *KafkaConfig
+	natsConfig *NATSConfig
 	// Task recorder (optional)
 	taskRecorder TaskRecorder
 }
 
-// WithKafka configures a Kafka broker
-func WithKafka(bootstrapServers string, opts ...KafkaOption) QueueOption {
+// WithNATS 使用 NATS JetStream 作为 broker
+func WithNATS(conn mqnats.Config, opts ...NATSOption) QueueOption {
 	return func(c *queueConfig) {
-		c.Provider = QueueProviderKafka
-		c.BootstrapServers = bootstrapServers
-		c.kafkaConfig = NewKafkaConfig(bootstrapServers, opts...)
+		c.Provider = QueueProviderNATS
+		c.natsConfig = NewNATSConfig(conn, opts...)
 	}
 }
 
@@ -99,4 +98,4 @@ func WithMessageCodec(codec MessageCodec) QueueOption {
 	}
 }
 
-// Broker-specific option functions are defined in options_kafka.go and options_rocketmq.go
+// Broker 专属选项定义在 options_nats.go

@@ -8,7 +8,7 @@ import (
 	"github.com/bytedance/sonic"
 )
 
-// DirectBuildLogPublisher 为未配置 Kafka 的控制面提供同一持久化及实时订阅路径。
+// DirectBuildLogPublisher 为未配置 NATS 的控制面提供同一持久化及实时订阅路径
 type DirectBuildLogPublisher struct{ Aggregator *LogAggregator }
 
 // Publish 仅在数据库持久化成功后确认；本地 spool 负责故障重试。
