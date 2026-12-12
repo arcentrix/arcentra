@@ -101,7 +101,6 @@ func TestNewTaskQueue_DefaultValues(t *testing.T) {
 		DelaySlotCount:    0,
 		DelaySlotDuration: 0,
 		AutoCommit:        false,
-		AckWait:           0,
 		messageFormat:     MessageFormatJSON,
 		messageCodec:      DefaultMessageCodec,
 	}
@@ -120,9 +119,6 @@ func TestNewTaskQueue_DefaultValues(t *testing.T) {
 	if config.DelaySlotDuration == 0 {
 		config.DelaySlotDuration = DefaultDelaySlotDuration
 	}
-	if config.AckWait == 0 {
-		config.AckWait = DefaultAckWait
-	}
 
 	if config.GroupID == "" {
 		t.Error("expected default GroupID to be set")
@@ -138,9 +134,6 @@ func TestNewTaskQueue_DefaultValues(t *testing.T) {
 	}
 	if config.AutoCommit {
 		t.Errorf("expected AutoCommit to be false, got %v", config.AutoCommit)
-	}
-	if config.AckWait != DefaultAckWait {
-		t.Errorf("expected AckWait to be %v, got %v", DefaultAckWait, config.AckWait)
 	}
 	if config.messageFormat != MessageFormatJSON {
 		t.Errorf("expected messageFormat to be MessageFormatJSON, got %v", config.messageFormat)

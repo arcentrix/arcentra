@@ -30,7 +30,6 @@ type queueConfig struct {
 	DelaySlotCount    int
 	DelaySlotDuration time.Duration
 	AutoCommit        bool
-	AckWait           time.Duration
 	// Message format configuration
 	messageFormat MessageFormat
 	messageCodec  MessageCodec

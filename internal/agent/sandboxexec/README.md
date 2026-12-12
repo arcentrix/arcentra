@@ -103,7 +103,7 @@ passed both durable tests, including `TestDurableControllerActiveRecoveryContain
 a separate Agent test process exits while its container/background writer is still
 live, then a new client recovers the exact journaled resources. Foreign ownership
 and workspaces remain untouched. The same hosted suite passed the complete
-Process/Kafka/Agent/MySQL/S3 job and clean FIFO/runtime cleanup. Exact PR head:
+Process/message-queue/Agent/MySQL/S3 job and clean FIFO/runtime cleanup. Exact PR head:
 `e7132be275c144a2eadc03b61e3c4f16dd302c4e`; tested merge:
 `12e6cd81e2ca6f79bb5967f457aa6b3f377b1a9d`.
 

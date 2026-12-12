@@ -109,7 +109,6 @@ func NewTaskQueue(opts ...QueueOption) (TaskQueue, error) {
 		DelaySlotCount:    DefaultDelaySlotCount,
 		DelaySlotDuration: DefaultDelaySlotDuration,
 		AutoCommit:        DefaultAutoCommit,
-		AckWait:           DefaultAckWait,
 		messageFormat:     MessageFormatJSON, // Default to JSON
 		messageCodec:      DefaultMessageCodec,
 	}

@@ -34,7 +34,7 @@ func ResolveMessageCodec(messageFormat, messageCodec string) (nova.MessageCodec,
 	return nova.NewMessageCodec(codec)
 }
 
-// WrapStartupError 保留启动错误因果链，但公开文本只包含固定操作名，避免泄露 Kafka 凭据
+// WrapStartupError 保留启动错误因果链，但公开文本只包含固定操作名，避免泄露 NATS 凭据
 // operation 必须由调用方使用固定阶段名，不能包含配置值或底层错误文本
 func WrapStartupError(operation string, cause error) error {
 	return &startupError{operation: operation, cause: cause}
@@ -46,7 +46,7 @@ type startupError struct {
 }
 
 func (e *startupError) Error() string {
-	return e.operation + ": Kafka startup failed; check broker settings"
+	return e.operation + ": NATS startup failed; check message queue settings"
 }
 
 func (e *startupError) Unwrap() error { return e.cause }

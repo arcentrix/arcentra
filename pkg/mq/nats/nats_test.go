@@ -249,3 +249,26 @@ func TestConfigValidation(t *testing.T) {
 		t.Fatal("empty url must be disabled")
 	}
 }
+
+func TestStreamIsRecreatedAfterDeletion(t *testing.T) {
+	conf := startTestServer(t)
+	p := mustProducer(t, conf)
+	c := mustConsumer(t, conf, []string{"jobs"}, WithConsumerGroupID("workers"))
+	if err := p.js.DeleteStream(context.Background(), conf.Stream.Name); err != nil {
+		t.Fatalf("delete stream: %v", err)
+	}
+	if err := p.Publish(context.Background(), "jobs", "", []byte("after"), nil); err != nil {
+		t.Fatalf("publish after stream deletion: %v", err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		msg, err := c.ReadMessage(200 * time.Millisecond)
+		if err == nil {
+			if string(msg.Value) != "after" {
+				t.Fatalf("unexpected message %q", msg.Value)
+			}
+			return
+		}
+	}
+	t.Fatal("consumer did not recover after stream deletion")
+}

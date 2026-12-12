@@ -246,20 +246,29 @@ func (c *Consumer) ReadMessage(timeout time.Duration) (*Message, error) {
 	if cons == nil {
 		return nil, fmt.Errorf("consumer is not subscribed")
 	}
+	started := time.Now()
 	raw, err := cons.Next(jetstream.FetchMaxWait(timeout))
 	if err != nil {
 		if errors.Is(err, natsgo.ErrTimeout) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, jetstream.ErrNoMessages) {
 			return nil, ErrTimeout
 		}
-		if errors.Is(err, jetstream.ErrConsumerNotFound) || errors.Is(err, jetstream.ErrConsumerDeleted) {
-			// 临时消费者因长时间断开被服务器清理后重新创建
+		if errors.Is(err, jetstream.ErrConsumerNotFound) || errors.Is(err, jetstream.ErrConsumerDeleted) || errors.Is(err, jetstream.ErrStreamNotFound) || errors.Is(err, natsgo.ErrNoResponders) {
+			// 临时消费者被服务器清理，或流被删除、内存流随服务器重启丢失时，重新创建流和消费者
 			c.mu.Lock()
 			if !c.closed {
-				if bindErr := c.bindLocked(); bindErr != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				if ensureErr := ensureStream(ctx, c.js, c.conf.Stream); ensureErr != nil {
+					err = errors.Join(err, ensureErr)
+				} else if bindErr := c.bindLocked(); bindErr != nil {
 					err = errors.Join(err, bindErr)
 				}
+				cancel()
 			}
 			c.mu.Unlock()
+		}
+		// 断线等错误会立即返回；补足等待时间，避免调用方循环空转
+		if wait := timeout - time.Since(started); wait > 0 {
+			time.Sleep(wait)
 		}
 		return nil, fmt.Errorf("read nats message: %w", err)
 	}

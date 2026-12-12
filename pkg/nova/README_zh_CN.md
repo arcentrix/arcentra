@@ -1,10 +1,10 @@
 # Nova 任务队列
 
-Nova 是一个灵活且高性能的 Go 任务队列库，支持多种消息代理（Kafka、RocketMQ），提供统一的 API。
+Nova 是一个基于 NATS JetStream 的 Go 任务队列库。
 
 ## 特性
 
-- **多代理支持**：可在 Kafka、RocketMQ 之间无缝切换
+- **NATS JetStream 代理**：消息持久化、显式确认、重投和消费组内竞争消费
 - **延迟任务**：内置支持定时和延迟任务执行
 - **优先级队列**：支持高、中、低优先级任务队列
 - **批量处理**：高效的批量处理，支持可配置的聚合器
@@ -13,20 +13,30 @@ Nova 是一个灵活且高性能的 Go 任务队列库，支持多种消息代�
 - **灵活配置**：使用选项模式实现清晰且可扩展的配置
 - **线程安全**：完全并发安全的实现
 
-## 支持的代理
+## 代理
 
-- **Kafka**：完整支持，包含 SASL/SSL 认证
-- **RocketMQ**：支持 ACL 认证
+`QueueProviderNATS`（`"nats"`）是唯一的提供方。连接由 `pkg/mq/nats` 中的 `mqnats.Config`
+描述，支持用户名密码、令牌、NKey 种子文件、凭据文件和 TLS。
+
+使用 JetStream（而不是核心 NATS），是因为任务必须在重启后仍然保留：
+
+- 所有主题位于同一个流中（默认 `ARCENTRA`，subject 为 `arcentra.>`，文件存储，保留 168 小时）。
+  流不存在时会在首次使用时创建。
+- 主题映射为 subject `<subjectPrefix>.<topic>`，subject 中不合法的字符替换为 `_`。
+- 消费组映射为 durable 拉取消费者：同一消费组的实例共享（竞争消费）消息。
+- 处理成功后才显式确认消息。未确认的消息在确认超时（默认 30 秒）后重投；处理中的消息会定期发送
+  in-progress 确认续期，长任务在运行期间不会被重投。
+- 处理失败会重试；无法解码的消息转入 `<prefix>_DEAD_LETTER` 后再确认。
 
 ## 安装
 
 ```bash
-go get github.com/arcentrix/arcentra/shared/nova
+go get github.com/arcentrix/arcentra/pkg/nova
 ```
 
 ## 快速开始
 
-### Kafka 基础使用
+### NATS 基础使用
 
 ```go
 package main
@@ -34,17 +44,17 @@ package main
 import (
     "context"
     "fmt"
-    "time"
 
-    "github.com/arcentrix/arcentra/pkg/taskqueue"
+    mqnats "github.com/arcentrix/arcentra/pkg/mq/nats"
+    "github.com/arcentrix/arcentra/pkg/nova"
 )
 
 func main() {
-    // 使用 Kafka 创建任务队列
-    queue, err := taskqueue.NewTaskQueue(
-        taskqueue.WithKafka("localhost:9092"),
-        taskqueue.WithGroupID("my-group"),
-        taskqueue.WithTopicPrefix("myapp"),
+    // 使用 NATS JetStream 创建任务队列（服务端用 `nats-server -js` 启动）
+    queue, err := nova.NewTaskQueue(
+        nova.WithNATS(mqnats.Config{URL: "nats://127.0.0.1:4222"}),
+        nova.WithGroupID("my-group"),
+        nova.WithTopicPrefix("myapp"),
     )
     if err != nil {
         panic(err)
@@ -52,19 +62,19 @@ func main() {
     defer queue.Stop()
 
     // 入队一个任务
-    result, err := queue.Enqueue(&taskqueue.Task{
+    result, err := queue.Enqueue(&nova.Task{
         Type:    "email",
         Payload: []byte("send email"),
-    }, taskqueue.PriorityOpt(taskqueue.PriorityHigh))
+    }, nova.PriorityOpt(nova.PriorityHigh))
     if err != nil {
         panic(err)
     }
     fmt.Printf("任务已入队: %s\n", result.ID)
 
     // 启动消费者
-    err = queue.Start(taskqueue.HandlerFunc(func(ctx context.Context, task *taskqueue.Task) error {
+    err = queue.Start(nova.HandlerFunc(func(ctx context.Context, task *nova.Task) error {
         // 处理任务
-        fmt.Printf("处理任务: %s\n", task.Type)
+        fmt.Printf("正在处理任务: %s\n", task.Type)
         return nil
     }))
     if err != nil {
@@ -78,13 +88,13 @@ func main() {
 
 ## 详细使用
 
-### 1. 使用 Kafka（基础配置）
+### 1. 使用 NATS（基础配置）
 
 ```go
-queue, err := taskqueue.NewTaskQueue(
-    taskqueue.WithKafka("localhost:9092"),
-    taskqueue.WithGroupID("my-group"),
-    taskqueue.WithTopicPrefix("myapp"),
+queue, err := nova.NewTaskQueue(
+    nova.WithNATS(mqnats.Config{URL: "nats://127.0.0.1:4222"}),
+    nova.WithGroupID("my-group"),
+    nova.WithTopicPrefix("myapp"),
 )
 if err != nil {
     panic(err)
@@ -92,37 +102,57 @@ if err != nil {
 defer queue.Stop()
 
 // 入队一个延迟任务
-queue.Enqueue(&taskqueue.Task{
+queue.Enqueue(&nova.Task{
     Type:    "email",
     Payload: []byte("send email"),
 },
-    taskqueue.PriorityOpt(taskqueue.PriorityHigh),
-    taskqueue.ProcessIn(5*time.Minute), // 5 分钟后执行
+    nova.PriorityOpt(nova.PriorityHigh),
+    nova.ProcessIn(5*time.Minute), // 5 分钟后执行
 )
 
 // 启动消费者
-queue.Start(taskqueue.HandlerFunc(func(ctx context.Context, task *taskqueue.Task) error {
+queue.Start(nova.HandlerFunc(func(ctx context.Context, task *nova.Task) error {
     // 处理任务
     return nil
 }))
 ```
 
-### 2. 使用 Kafka（完整配置）
+### 2. 使用 NATS（完整配置）
 
 ```go
-queue, err := taskqueue.NewTaskQueue(
-    taskqueue.WithKafka(
-        "localhost:9092",
-        taskqueue.WithKafkaGroupID("my-group"),
-        taskqueue.WithKafkaTopicPrefix("myapp"),
-        taskqueue.WithKafkaAutoCommit(false),
-        taskqueue.WithKafkaSessionTimeout(30000),
-        taskqueue.WithKafkaMaxPollInterval(300000),
-        // 认证
-        taskqueue.WithKafkaAuth("SASL_SSL", "PLAIN", "username", "password"),
-        taskqueue.WithKafkaSSL("/path/to/ca.pem", "/path/to/cert.pem", "/path/to/key.pem", ""),
+conn := mqnats.Config{
+    URL:            "nats://nats-1:4222,nats://nats-2:4222", // 多个地址用逗号分隔
+    ConnectTimeout: 5,                                       // 秒
+    // 认证（任选其一）
+    Username: "username",
+    Password: "password",
+    // Token:        "token",
+    // CredsFile:    "/path/to/user.creds",
+    // NKeySeedFile: "/path/to/user.nk",
+    TLS: mqnats.TLSConfig{
+        CaFile:   "/path/to/ca.pem",
+        CertFile: "/path/to/cert.pem",
+        KeyFile:  "/path/to/key.pem",
+    },
+    Stream: mqnats.StreamConfig{
+        Name:          "ARCENTRA",
+        SubjectPrefix: "arcentra",
+        MaxAgeHours:   168,
+        MaxBytesMB:    0, // 不限
+        Replicas:      1,
+        Storage:       "file",
+    },
+}
+
+queue, err := nova.NewTaskQueue(
+    nova.WithNATS(conn,
+        nova.WithNATSClientProgramName("my-service"),
+        nova.WithNATSGroupID("my-group"),
+        nova.WithNATSTopicPrefix("myapp"),
+        nova.WithNATSAutoCommit(false),
+        nova.WithNATSAckWait(30*time.Second),
+        nova.WithNATSDelaySlots(24, time.Hour), // 24 个延迟槽，每个 1 小时
     ),
-    taskqueue.WithDelaySlots(24, time.Hour), // 24 个延迟槽，每个 1 小时
 )
 if err != nil {
     panic(err)
@@ -130,44 +160,29 @@ if err != nil {
 defer queue.Stop()
 ```
 
-### 3. 使用 RocketMQ
+### 3. 批量处理与聚合器
+
+库提供了三种类型的聚合器用于批量处理。批量处理器实现 `nova.IBatchHandler`：
 
 ```go
-import "github.com/apache/rocketmq-client-go/v2/consumer"
+type emailBatchHandler struct{}
 
-queue, err := taskqueue.NewTaskQueue(
-    taskqueue.WithRocketMQ(
-        []string{"127.0.0.1:9876"},
-        taskqueue.WithRocketMQGroupID("my-group"),
-        taskqueue.WithRocketMQTopicPrefix("myapp"),
-        taskqueue.WithRocketMQConsumerModel(consumer.Clustering),
-        taskqueue.WithRocketMQConsumeTimeout(5*time.Minute),
-        taskqueue.WithRocketMQMaxReconsumeTimes(3),
-        // 认证
-        taskqueue.WithRocketMQAuth("accessKey", "secretKey"),
-    ),
-    taskqueue.WithGroupID("my-group"),
-    taskqueue.WithTopicPrefix("myapp"),
-)
-if err != nil {
-    panic(err)
+func (emailBatchHandler) ProcessBatch(ctx context.Context, tasks []*nova.Task) error {
+    // 批量处理任务
+    fmt.Printf("正在处理 %d 个任务\n", len(tasks))
+    return nil
 }
-defer queue.Stop()
 ```
-
-### 4. 批量处理与聚合器
-
-库提供了三种类型的聚合器用于批量处理：
 
 #### 数量聚合器
 
 当任务数量达到阈值时刷新：
 
 ```go
-queue, err := taskqueue.NewTaskQueue(
-    taskqueue.WithKafka("localhost:9092"),
-    taskqueue.WithGroupID("my-group"),
-    taskqueue.WithTopicPrefix("myapp"),
+queue, err := nova.NewTaskQueue(
+    nova.WithNATS(mqnats.Config{URL: "nats://127.0.0.1:4222"}),
+    nova.WithGroupID("my-group"),
+    nova.WithTopicPrefix("myapp"),
 )
 if err != nil {
     panic(err)
@@ -175,24 +190,17 @@ if err != nil {
 defer queue.Stop()
 
 // 创建数量聚合器（当累积 100 个任务时刷新）
-aggregator := taskqueue.NewCountAggregator(100)
+aggregator := nova.NewCountAggregator(100)
 
 // 启动批量消费者
-queue.StartBatch(
-    taskqueue.IBatchHandlerFunc(func(ctx context.Context, tasks []*taskqueue.Task) error {
-        // 批量处理任务
-        fmt.Printf("处理 %d 个任务\n", len(tasks))
-        return nil
-    }),
-    aggregator,
-)
+queue.StartBatch(emailBatchHandler{}, aggregator)
 
 // 批量入队
-tasks := []*taskqueue.Task{
+tasks := []*nova.Task{
     {Type: "email", Payload: []byte("email1")},
     {Type: "email", Payload: []byte("email2")},
 }
-queue.EnqueueBatch(tasks, taskqueue.PriorityOpt(taskqueue.PriorityNormal))
+queue.EnqueueBatch(tasks, nova.PriorityOpt(nova.PriorityNormal))
 ```
 
 #### 时间聚合器
@@ -201,15 +209,9 @@ queue.EnqueueBatch(tasks, taskqueue.PriorityOpt(taskqueue.PriorityNormal))
 
 ```go
 // 创建时间聚合器（每 10 秒刷新一次）
-aggregator := taskqueue.NewTimeAggregator(10 * time.Second)
+aggregator := nova.NewTimeAggregator(10 * time.Second)
 
-queue.StartBatch(
-    taskqueue.IBatchHandlerFunc(func(ctx context.Context, tasks []*taskqueue.Task) error {
-        // 批量处理任务
-        return nil
-    }),
-    aggregator,
-)
+queue.StartBatch(emailBatchHandler{}, aggregator)
 ```
 
 #### 时间-数量聚合器
@@ -218,48 +220,44 @@ queue.StartBatch(
 
 ```go
 // 创建时间-数量聚合器（当 100 个任务或 10 秒过去时刷新）
-aggregator := taskqueue.NewTimeCountAggregator(100, 10*time.Second)
+aggregator := nova.NewTimeCountAggregator(100, 10*time.Second)
 
-queue.StartBatch(
-    taskqueue.IBatchHandlerFunc(func(ctx context.Context, tasks []*taskqueue.Task) error {
-        // 批量处理任务
-        return nil
-    }),
-    aggregator,
-)
+queue.StartBatch(emailBatchHandler{}, aggregator)
 ```
 
-### 6. 消息格式
+### 4. 消息格式
 
 库支持多种消息格式：
 
 ```go
+conn := mqnats.Config{URL: "nats://127.0.0.1:4222"}
+
 // JSON（默认）
-queue, err := taskqueue.NewTaskQueue(
-    taskqueue.WithKafka("localhost:9092"),
-    taskqueue.WithMessageFormat(taskqueue.MessageFormatJSON),
+queue, err := nova.NewTaskQueue(
+    nova.WithNATS(conn),
+    nova.WithMessageFormat(nova.MessageFormatJSON),
 )
 
 // Blob（原始字节）
-queue, err := taskqueue.NewTaskQueue(
-    taskqueue.WithKafka("localhost:9092"),
-    taskqueue.WithMessageFormat(taskqueue.MessageFormatBlob),
+queue, err := nova.NewTaskQueue(
+    nova.WithNATS(conn),
+    nova.WithMessageFormat(nova.MessageFormatBlob),
 )
 
 // Protobuf
-queue, err := taskqueue.NewTaskQueue(
-    taskqueue.WithKafka("localhost:9092"),
-    taskqueue.WithMessageFormat(taskqueue.MessageFormatProtobuf),
+queue, err := nova.NewTaskQueue(
+    nova.WithNATS(conn),
+    nova.WithMessageFormat(nova.MessageFormatProtobuf),
 )
 
 // Sonic（高性能 JSON）
-queue, err := taskqueue.NewTaskQueue(
-    taskqueue.WithKafka("localhost:9092"),
-    taskqueue.WithMessageFormat(taskqueue.MessageFormatSonic),
+queue, err := nova.NewTaskQueue(
+    nova.WithNATS(conn),
+    nova.WithMessageFormat(nova.MessageFormatSonic),
 )
 ```
 
-### 7. 任务记录（MySQL）
+### 5. 任务记录（MySQL）
 
 可选的基于 MySQL 的任务状态跟踪：
 
@@ -271,11 +269,11 @@ import (
 
 dsn := "user:password@tcp(localhost:3306)/database?charset=utf8mb4&parseTime=True&loc=Local"
 db, _ := gorm.Open(mysql.Open(dsn), &gorm.Config{})
-recorder, _ := taskqueue.NewMySQLTaskRecorder(db, "")
+recorder, _ := nova.NewTaskRecorder(db, "")
 
-queue, err := taskqueue.NewTaskQueue(
-    taskqueue.WithKafka("localhost:9092"),
-    taskqueue.WithTaskRecorder(recorder),
+queue, err := nova.NewTaskQueue(
+    nova.WithNATS(mqnats.Config{URL: "nats://127.0.0.1:4222"}),
+    nova.WithTaskRecorder(recorder),
 )
 ```
 
@@ -285,22 +283,22 @@ queue, err := taskqueue.NewTaskQueue(
 
 ```go
 // 优先级
-queue.Enqueue(task, taskqueue.PriorityOpt(taskqueue.PriorityHigh))
-queue.Enqueue(task, taskqueue.PriorityOpt(taskqueue.PriorityNormal))
-queue.Enqueue(task, taskqueue.PriorityOpt(taskqueue.PriorityLow))
+queue.Enqueue(task, nova.PriorityOpt(nova.PriorityHigh))
+queue.Enqueue(task, nova.PriorityOpt(nova.PriorityNormal))
+queue.Enqueue(task, nova.PriorityOpt(nova.PriorityLow))
 
 // 计划执行时间
-queue.Enqueue(task, taskqueue.ProcessAt(time.Now().Add(1*time.Hour)))
-queue.Enqueue(task, taskqueue.ProcessIn(30*time.Minute))
+queue.Enqueue(task, nova.ProcessAt(time.Now().Add(1*time.Hour)))
+queue.Enqueue(task, nova.ProcessIn(30*time.Minute))
 
 // 自定义队列名称
-queue.Enqueue(task, taskqueue.Queue("custom-queue"))
+queue.Enqueue(task, nova.Queue("custom-queue"))
 
 // 组合选项
 queue.Enqueue(task,
-    taskqueue.PriorityOpt(taskqueue.PriorityHigh),
-    taskqueue.ProcessIn(5*time.Minute),
-    taskqueue.Queue("important-tasks"),
+    nova.PriorityOpt(nova.PriorityHigh),
+    nova.ProcessIn(5*time.Minute),
+    nova.Queue("important-tasks"),
 )
 ```
 
@@ -308,34 +306,23 @@ queue.Enqueue(task,
 
 ### 通用选项
 
-- `WithGroupID(groupID string)`: 设置消费者组 ID
+- `WithGroupID(groupID string)`: 设置消费组
 - `WithTopicPrefix(prefix string)`: 设置主题前缀
 - `WithDelaySlots(count int, duration time.Duration)`: 配置延迟槽
 - `WithMessageFormat(format MessageFormat)`: 设置消息格式
 - `WithMessageCodec(codec MessageCodec)`: 设置自定义消息编解码器
 - `WithTaskRecorder(recorder TaskRecorder)`: 设置任务记录器
 
-### Kafka 选项
+### NATS 选项
 
-- `WithKafkaGroupID(groupID string)`: 设置 Kafka 消费者组 ID
-- `WithKafkaTopicPrefix(prefix string)`: 设置 Kafka 主题前缀
-- `WithKafkaAutoCommit(autoCommit bool)`: 启用/禁用自动提交
-- `WithKafkaSessionTimeout(timeout int)`: 设置会话超时（毫秒）
-- `WithKafkaMaxPollInterval(interval int)`: 设置最大轮询间隔（毫秒）
-- `WithKafkaDelaySlots(count int, duration time.Duration)`: 配置延迟槽
-- `WithKafkaAuth(protocol, mechanism, username, password string)`: 设置认证
-- `WithKafkaSSL(caFile, certFile, keyFile, password string)`: 设置 SSL 配置
+传给 `nova.WithNATS(conn mqnats.Config, opts ...nova.NATSOption)`：
 
-### RocketMQ 选项
-
-- `WithRocketMQGroupID(groupID string)`: 设置 RocketMQ 消费者组 ID
-- `WithRocketMQTopicPrefix(prefix string)`: 设置 RocketMQ 主题前缀
-- `WithRocketMQConsumerModel(model MessageModel)`: 设置消费者模式
-- `WithRocketMQConsumeTimeout(timeout time.Duration)`: 设置消费超时
-- `WithRocketMQMaxReconsumeTimes(times int32)`: 设置最大重试次数
-- `WithRocketMQAuth(accessKey, secretKey string)`: 设置 ACL 认证
-- `WithRocketMQCredentials(credentials *primitive.Credentials)`: 设置凭证
-- `WithRocketMQDelaySlots(count int, duration time.Duration)`: 配置延迟槽
+- `WithNATSClientProgramName(programName string)`: 设置客户端程序名（未指定消费组时也作为默认消费组）
+- `WithNATSGroupID(groupID string)`: 设置消费组（durable 消费者名称）
+- `WithNATSTopicPrefix(prefix string)`: 设置主题前缀
+- `WithNATSAutoCommit(autoCommit bool)`: 读到消息即确认，而不是处理成功后确认（默认 `false`）
+- `WithNATSAckWait(ackWait time.Duration)`: 设置重投前的确认超时（默认 30 秒），处理中的消息会定期续期
+- `WithNATSDelaySlots(count int, duration time.Duration)`: 配置延迟槽
 
 ## API 参考
 

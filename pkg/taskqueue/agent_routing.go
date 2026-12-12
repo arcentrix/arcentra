@@ -15,7 +15,7 @@ type JobCancelTaskPayload struct {
 	Reason   string `json:"reason,omitempty"`
 }
 
-// AgentTopicPrefix 返回稳定且可用于 Kafka 主题的 Agent 专属前缀
+// AgentTopicPrefix 返回稳定且可用于 NATS 主题的 Agent 专属前缀
 func AgentTopicPrefix(agentID string) string {
 	return fmt.Sprintf("ARCENTRA_AGENT_%x", sha256.Sum256([]byte(agentID)))
 }

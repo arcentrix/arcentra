@@ -16,6 +16,7 @@ package nats
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -61,7 +62,15 @@ func (p *Producer) Publish(ctx context.Context, topic string, key string, value 
 	if key != "" {
 		msg.Header.Set(HeaderKey, key)
 	}
-	if _, err := p.js.PublishMsg(ctx, msg); err != nil {
+	_, err := p.js.PublishMsg(ctx, msg)
+	if errors.Is(err, jetstream.ErrNoStreamResponse) {
+		// 流被删除或内存流随服务器重启丢失时重新创建后再发一次
+		if ensureErr := ensureStream(ctx, p.js, p.conf.Stream); ensureErr != nil {
+			return fmt.Errorf("publish message: %w", errors.Join(err, ensureErr))
+		}
+		_, err = p.js.PublishMsg(ctx, msg)
+	}
+	if err != nil {
 		return fmt.Errorf("publish message: %w", err)
 	}
 	return nil

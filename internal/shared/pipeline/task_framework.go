@@ -259,7 +259,7 @@ func isAgentJob(job *spec.Job) bool {
 }
 
 // queue queues a task (job) for execution. For Agent jobs the entire Job is
-// persisted as a JobRun/StepRun in the DB and enqueued to Kafka as a single
+// persisted as a JobRun/StepRun in the DB and enqueued to NATS as a single
 // message. Local jobs skip this phase entirely.
 func (tf *TaskFramework) queue(ctx context.Context, task *Task) error {
 	task.State = TaskStateQueued
