@@ -198,7 +198,7 @@ func TestBuildLogReplayPersistsExactlyOnceAfterRestart(t *testing.T) {
 	persist(aggregator, payload, 0, 100)
 	closeFirst()
 
-	// 模拟发布确认丢失后重启：相同持久化事件被发布到新的 Kafka 位置
+	// 模拟发布确认丢失后重启：相同持久化事件被发布到新的 JetStream 流序号
 	aggregator, repository, closeReplay := open()
 	defer closeReplay()
 	subscriptionCtx, cancelSubscription := context.WithCancel(ctx)

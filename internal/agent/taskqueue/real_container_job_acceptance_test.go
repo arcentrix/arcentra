@@ -32,7 +32,6 @@ import (
 	"github.com/arcentrix/arcentra/internal/shared/pipeline/spec"
 	"github.com/arcentrix/arcentra/pkg/id"
 	"github.com/arcentrix/arcentra/pkg/logstream"
-	kafkaconfig "github.com/arcentrix/arcentra/pkg/mq/kafka"
 	"github.com/arcentrix/arcentra/pkg/nova"
 	"github.com/arcentrix/arcentra/pkg/retryapproval"
 	"github.com/arcentrix/arcentra/pkg/sandbox"
@@ -47,7 +46,7 @@ func TestRealContainerAcceptanceGate(t *testing.T) {
 	t.Run("generation-admission-observer", testContainerAcceptanceAdmissionObserver)
 	t.Run("exact-retained-quarantine-drain", testContainerAcceptanceRetainedAuditDrain)
 	image := "docker.io/library/alpine@sha256:" + strings.Repeat("a", 64)
-	complete := map[string]string{"ARCENTRA_CONTAINERD_ACCEPTANCE": "1", "ARCENTRA_REQUIRE_CONTAINERD_ACCEPTANCE": "1", "ARCENTRA_REAL_STACK": "1", "ARCENTRA_REQUIRE_REAL_STACK": "1", "ARCENTRA_TEST_MYSQL_DSN": "synthetic", "ARCENTRA_TEST_KAFKA_BROKERS": "127.0.0.1:19092", "ARCENTRA_TEST_S3_ENDPOINT": "http://127.0.0.1:19000", "ARCENTRA_TEST_S3_ACCESS_KEY": "synthetic", "ARCENTRA_TEST_S3_SECRET_KEY": "synthetic", "ARCENTRA_CONTAINERD_SOCKET": "/tmp/acceptance/containerd.sock", "ARCENTRA_SANDBOX_TEST_IMAGE": image, "ARCENTRA_TEST_CONTAINERD_NAMESPACE": "arcentra-containerjob-acceptance-synthetic", "ARCENTRA_TEST_CONTAINERD_ROOT": "/tmp/acceptance/job", "ARCENTRA_CONTAINERD_RUNC_ROOT": "/tmp/acceptance/runc", "ARCENTRA_CONTAINERD_FIFO_DIR": "/tmp/acceptance/fifo"}
+	complete := map[string]string{"ARCENTRA_CONTAINERD_ACCEPTANCE": "1", "ARCENTRA_REQUIRE_CONTAINERD_ACCEPTANCE": "1", "ARCENTRA_REAL_STACK": "1", "ARCENTRA_REQUIRE_REAL_STACK": "1", "ARCENTRA_TEST_MYSQL_DSN": "synthetic", "ARCENTRA_TEST_NATS_URL": "nats://127.0.0.1:14222", "ARCENTRA_TEST_S3_ENDPOINT": "http://127.0.0.1:19000", "ARCENTRA_TEST_S3_ACCESS_KEY": "synthetic", "ARCENTRA_TEST_S3_SECRET_KEY": "synthetic", "ARCENTRA_CONTAINERD_SOCKET": "/tmp/acceptance/containerd.sock", "ARCENTRA_SANDBOX_TEST_IMAGE": image, "ARCENTRA_TEST_CONTAINERD_NAMESPACE": "arcentra-containerjob-acceptance-synthetic", "ARCENTRA_TEST_CONTAINERD_ROOT": "/tmp/acceptance/job", "ARCENTRA_CONTAINERD_RUNC_ROOT": "/tmp/acceptance/runc", "ARCENTRA_CONTAINERD_FIFO_DIR": "/tmp/acceptance/fifo"}
 	if cfg, err := realContainerEnvironment(func(string) string { return "" }); cfg != nil || err != nil {
 		t.Fatalf("ordinary test run must remain disabled: %v %v", cfg, err)
 	}
@@ -145,10 +144,8 @@ func TestRealContainerJobAcceptance(t *testing.T) {
 	defer databaseDiagnostics.reportFailure(t)
 	store, storageConfig, reference := realStackStorage(t, setupCtx, settings.stack)
 	observedStore := &containerAcceptanceStorage{S3Storage: store, socket: settings.socket, namespace: settings.namespace, journal: journal, workspace: workspace}
-	for _, address := range strings.Split(settings.stack.brokers, ",") {
-		realStackLoopback(t, strings.TrimSpace(address), "Kafka")
-	}
-	publisher, err := executor.NewReliableKafkaLogPublisher(kafkaconfig.Config{BootstrapServers: settings.stack.brokers, SecurityProtocol: "PLAINTEXT"}, "container-acceptance-"+id.GetUild(), logstream.SpoolConfig{Directory: filepath.Join(root, "logs"), MaxDiskUsageMB: 8}, "")
+	natsConf := realStackNATS(t, settings.stack.natsURL)
+	publisher, err := executor.NewReliableNATSLogPublisher(natsConf, "container-acceptance-"+id.GetUild(), logstream.SpoolConfig{Directory: filepath.Join(root, "logs"), MaxDiskUsageMB: 8}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,9 +160,7 @@ func TestRealContainerJobAcceptance(t *testing.T) {
 	t.Cleanup(removeObserver)
 	options := controllerWorkerTLS(t)
 	options.timeout = 7 * time.Minute
-	options.backend = &controllerWorkerBackend{db: db, brokers: settings.stack.brokers, store: observedStore, storageConfig: storageConfig, reference: reference, logPublisher: publisher, authentication: realStackAuthentication, prepareTopics: func(t *testing.T, ctx context.Context, agentID string) {
-		realStackTopics(t, ctx, settings.stack.brokers, agentID)
-	}}
+	options.backend = &controllerWorkerBackend{db: db, nats: natsConf, store: observedStore, storageConfig: storageConfig, reference: reference, logPublisher: publisher, authentication: realStackAuthentication}
 	options.configureAgent = func(conf *config.AgentConfig) {
 		conf.Agent.Mode = "sandbox"
 		conf.Agent.WorkspaceDir = workspace
@@ -205,7 +200,7 @@ func TestRealContainerJobAcceptance(t *testing.T) {
 	if err := f.repos.Agent.Patch(f.ctx, f.conf.Agent.ID, map[string]any{"os": "linux", "arch": runtime.GOARCH}); err != nil {
 		t.Fatal(err)
 	}
-	streamService := controlservice.NewStreamService(nil, db, controlservice.KafkaSettings{BootstrapServers: settings.stack.brokers, SecurityProtocol: "PLAINTEXT"})
+	streamService := controlservice.NewStreamService(nil, db, natsConf)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -366,14 +361,14 @@ func TestRealContainerJobAcceptance(t *testing.T) {
 	assertControllerQueueCommitted(t, f, 3)
 	actual := containerAcceptanceJob(t, f, run.RunID, model.JobRunStatusSuccess)
 	if !reflect.DeepEqual(job, actual) {
-		t.Fatal("duplicate real Kafka task changed original accepted execution")
+		t.Fatal("duplicate real NATS task changed original accepted execution")
 	}
 	containerAcceptanceArtifacts(t, f, observedStore, job)
-	t.Log("Process -> real Kafka -> container shell -> authenticated TLS gRPC -> MySQL/S3: success, source staging, sequential shell, background seal, FIFO rejection, ACK loss and same-journal restart verified")
+	t.Log("Process -> real NATS -> container shell -> authenticated TLS gRPC -> MySQL/S3: success, source staging, sequential shell, background seal, FIFO rejection, ACK loss and same-journal restart verified")
 
 	cancelRun := containerAcceptanceSubmit(t, f, settings, &spec.Job{Name: "cancel", Steps: []*spec.Step{controllerWorkerShell("wait", "printf started > started; sleep 60; printf forbidden > after-cancel"), controllerWorkerShell("never", "printf forbidden > later")}}, containerAcceptanceDependent("cancel"))
 	var cancelRecord containerAcceptanceJournal
-	f.wait("real container command starts before Kafka cancellation", func() bool {
+	f.wait("real container command starts before NATS cancellation", func() bool {
 		records, err := containerAcceptanceRecords(journal)
 		if errors.Is(err, os.ErrNotExist) {
 			return false
@@ -547,7 +542,7 @@ func containerAcceptanceBoundJob(t *testing.T, f *controllerWorkerFixture, job *
 	}
 	digest, err := taskpayload.RuntimeBindingDigest(f.pipelineID, job.PipelineRunID, job.JobRunID, f.conf.Agent.ID, payload.Runtime)
 	if err != nil || digest != job.RuntimeBindingDigest || payload.Runtime.BindingDigest != digest {
-		t.Fatalf("Process/Kafka/MySQL runtime binding changed: %v", err)
+		t.Fatalf("Process/NATS/MySQL runtime binding changed: %v", err)
 	}
 	if want == model.JobRunStatusSuccess {
 		assertImmutableJobInputRecord(t, job, &payload)

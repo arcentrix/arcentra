@@ -15,7 +15,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -35,12 +34,11 @@ import (
 	artifactutil "github.com/arcentrix/arcentra/pkg/artifact"
 	"github.com/arcentrix/arcentra/pkg/id"
 	"github.com/arcentrix/arcentra/pkg/log"
-	kafkaconfig "github.com/arcentrix/arcentra/pkg/mq/kafka"
+	mqnats "github.com/arcentrix/arcentra/pkg/mq/nats"
 	"github.com/arcentrix/arcentra/pkg/nova"
 	"github.com/arcentrix/arcentra/pkg/safe"
 	taskpayload "github.com/arcentrix/arcentra/pkg/taskqueue"
 	"github.com/bytedance/sonic"
-	ckafka "github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -113,12 +111,11 @@ type controllerWorkerFixtureOptions struct {
 }
 
 // controllerWorkerBackend 让 opt-in 验收复用同一执行路径，外部依赖必须完整提供
-// 零值保持现有快速集成测试的 SQLite/MockCluster/内存对象存储
+// 零值保持现有快速集成测试的 SQLite/内嵌 NATS/内存对象存储
 // 接口仅用于测试夹具注入，生产实现不因此改变
 type controllerWorkerBackend struct {
 	db             *gorm.DB
-	brokers        string
-	prepareTopics  func(*testing.T, context.Context, string)
+	nats           mqnats.Config
 	store          storage.IStorage
 	storageConfig  *model.StorageConfig
 	reference      taskpayload.ArtifactReference
@@ -171,11 +168,11 @@ func newControllerWorkerFixture(t *testing.T, loseProducerACK bool, options ...c
 		if backend != nil {
 			t.Fatal("real-stack acceptance cannot run with -short")
 		}
-		t.Skip("controller/Agent Kafka wire-protocol integration test")
+		t.Skip("controller/Agent NATS JetStream integration test")
 	}
 	timeout, waitTimeout := 45*time.Second, 25*time.Second
 	if backend != nil {
-		if backend.db == nil || backend.brokers == "" || backend.prepareTopics == nil || backend.store == nil || backend.storageConfig == nil || backend.reference.StorageID == "" || backend.reference.Fingerprint == "" || backend.logPublisher == nil || backend.authentication == nil || fixtureOptions.serverTLS == nil || !fixtureOptions.clientTLS.Enabled {
+		if backend.db == nil || !backend.nats.Enabled() || backend.store == nil || backend.storageConfig == nil || backend.reference.StorageID == "" || backend.reference.Fingerprint == "" || backend.logPublisher == nil || backend.authentication == nil || fixtureOptions.serverTLS == nil || !fixtureOptions.clientTLS.Enabled {
 			t.Fatal("real-stack fixture requires every real dependency and authenticated TLS; no mock fallback")
 		}
 		timeout, waitTimeout = 3*time.Minute, 60*time.Second
@@ -235,32 +232,20 @@ func newControllerWorkerFixture(t *testing.T, loseProducerACK bool, options ...c
 	}
 	var objectStore storage.IStorage = f.store
 	reference := artifactRPCReference()
-	var brokers string
+	var natsConf mqnats.Config
 	authToken := "roundtrip-test-token"
 	var authentication grpc.UnaryServerInterceptor
 	if backend != nil {
 		f.store = nil
 		storageConfig, objectStore, reference = backend.storageConfig, backend.store, backend.reference
-		brokers = backend.brokers
-		backend.prepareTopics(t, ctx, agentID)
+		natsConf = backend.nats
 		authToken, authentication = backend.authentication(t, ctx, repos, agentID)
 		if authToken == "" || authentication == nil {
 			t.Fatal("real-stack authentication was not configured")
 		}
 	} else {
-		cluster, err := ckafka.NewMockCluster(1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(cluster.Close)
-		brokers = cluster.BootstrapServers()
-		for _, prefix := range []string{taskpayload.AgentTopicPrefix(agentID), taskpayload.AgentControlTopicPrefix(agentID)} {
-			for _, suffix := range []string{"_PRIORITY_NORMAL", "_PRIORITY_HIGH", "_PRIORITY_LOW", "_TASKS_DELAY_0"} {
-				if err := cluster.CreateTopic(strings.ToUpper(prefix+suffix), 1, 1); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
+		// JetStream 无需预建主题，流在首次连接时创建
+		natsConf = startTestNATSServer(t)
 	}
 	if err := repos.Storage.Create(ctx, storageConfig); err != nil {
 		t.Fatal(err)
@@ -429,8 +414,8 @@ func newControllerWorkerFixture(t *testing.T, loseProducerACK bool, options ...c
 	f.conf = &config.AgentConfig{
 		Grpc:         config.GrpcConfig{ServerAddr: listener.Addr().String(), Token: authToken, TLS: fixtureOptions.clientTLS},
 		Agent:        config.AgentInfo{ID: agentID, Mode: "baremetal", WorkspaceDir: filepath.Join(root, "agent"), JobTimeout: 30},
-		MessageQueue: config.MqConfig{Kafka: kafkaconfig.Config{BootstrapServers: brokers, SecurityProtocol: "PLAINTEXT"}},
-		TaskQueue:    nova.TaskQueueConfig{MessageFormat: "json", MessageCodec: "json", DelaySlotCount: 1, DelaySlotDuration: 3600, SessionTimeout: 6000, MaxPollInterval: 120000},
+		MessageQueue: config.MqConfig{NATS: natsConf},
+		TaskQueue:    nova.TaskQueueConfig{MessageFormat: "json", MessageCodec: "json", DelaySlotCount: 1, DelaySlotDuration: 3600, AckWait: 6},
 	}
 	if fixtureOptions.configureAgent != nil {
 		fixtureOptions.configureAgent(f.conf)
@@ -459,7 +444,7 @@ func newControllerWorkerFixture(t *testing.T, loseProducerACK bool, options ...c
 		}
 	})
 	producer, err := process.ProvideTaskQueueProducer(&controlconfig.AppConfig{
-		MessageQueue: controlconfig.MessageQueueConfig{Kafka: kafkaconfig.Config{BootstrapServers: brokers, SecurityProtocol: "PLAINTEXT"}},
+		MessageQueue: controlconfig.MessageQueueConfig{NATS: natsConf},
 		TaskQueue:    nova.TaskQueueConfig{MessageFormat: "sonic", MessageCodec: "sonic"},
 	}, nil)
 	if err != nil {

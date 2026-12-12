@@ -600,7 +600,7 @@ func realStackAssertAutomaticContention(t *testing.T, f *controllerWorkerFixture
 		realStackAssertOnce(t, f, run.RunID, evidence.Jobs[0].JobRunID)
 		f.mu.Lock()
 		// The original real-stack scenario also publishes one duplicate task.
-		minimum := int64(len(f.tasks) + 1)
+		minimum := uint64(len(f.tasks) + 1)
 		f.mu.Unlock()
 		assertControllerQueueCommitted(t, f, minimum)
 	} else {
@@ -616,7 +616,7 @@ func realStackAssertAutomaticContention(t *testing.T, f *controllerWorkerFixture
 }
 
 // TestControllerWorkerSignedWebhookAdmission 在 SQLite/MockCluster/内存制品夹具验证共享入口
-// 这只是本地装配回归；不作为真实 MySQL、Kafka 或 S3 验收证据
+// 这只是本地装配回归；不作为真实 MySQL、NATS 或 S3 验收证据
 func TestControllerWorkerSignedWebhookAdmission(t *testing.T) {
 	f := newControllerWorkerFixture(t, false, controllerWorkerTLS(t))
 	// Deliberately inherited Git overrides must not affect production definition loading.

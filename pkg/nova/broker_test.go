@@ -17,14 +17,13 @@ package nova
 import (
 	"context"
 	"testing"
+
+	mqnats "github.com/arcentrix/arcentra/pkg/mq/nats"
 )
 
 func TestQueueTypeConstants(t *testing.T) {
-	if QueueProviderKafka != "kafka" {
-		t.Errorf("expected QueueProviderKafka to be 'kafka', got %s", QueueProviderKafka)
-	}
-	if QueueProviderRocketMQ != "rocketmq" {
-		t.Errorf("expected QueueProviderRocketMQ to be 'rocketmq', got %s", QueueProviderRocketMQ)
+	if QueueProviderNATS != "nats" {
+		t.Errorf("expected QueueProviderNATS to be 'nats', got %s", QueueProviderNATS)
 	}
 }
 
@@ -91,24 +90,36 @@ func TestMessageHandler(t *testing.T) {
 	}
 }
 
-func TestBrokerConfig_Interface(t *testing.T) {
-	// Test that Config implements BrokerConfig interface
-	kafkaConfig := &KafkaConfig{
-		BootstrapServers: "localhost:9092",
-		GroupID:          "test-group",
-		TopicPrefix:      "test-prefix",
+func TestNATSConfig_Fields(t *testing.T) {
+	natsConfig := &NATSConfig{
+		Conn:        mqnats.Config{URL: "nats://localhost:4222"},
+		GroupID:     "test-group",
+		TopicPrefix: "test-prefix",
 	}
 
-	// Test GetType (if implemented)
-	// Note: Config doesn't explicitly implement BrokerConfig,
-	// but we can test the fields it should have
-	if kafkaConfig.BootstrapServers == "" {
-		t.Error("expected BootstrapServers to be set")
+	if natsConfig.Conn.URL == "" {
+		t.Error("expected Conn.URL to be set")
 	}
-	if kafkaConfig.GroupID == "" {
+	if !natsConfig.Conn.Enabled() {
+		t.Error("expected NATS connection to be enabled")
+	}
+	if natsConfig.GroupID == "" {
 		t.Error("expected GroupID to be set")
 	}
-	if kafkaConfig.TopicPrefix == "" {
+	if natsConfig.TopicPrefix == "" {
 		t.Error("expected TopicPrefix to be set")
+	}
+}
+
+func TestNATSBroker_ClosedBrokerRejectsUse(t *testing.T) {
+	broker := &natsBroker{config: &NATSConfig{}}
+	if err := broker.ProducerMessage(context.Background(), "topic", "", nil, nil); err == nil {
+		t.Error("expected closed broker to reject produce")
+	}
+	if err := broker.Subscribe(context.Background(), []string{"topic"}, nil); err == nil {
+		t.Error("expected closed broker to reject subscribe")
+	}
+	if err := broker.Close(); err != nil {
+		t.Errorf("expected closing an empty broker to succeed, got %v", err)
 	}
 }

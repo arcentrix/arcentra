@@ -18,21 +18,27 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	mqnats "github.com/arcentrix/arcentra/pkg/mq/nats"
 )
 
-func TestWithKafka(t *testing.T) {
-	opt := WithKafka("localhost:9092")
+func TestWithNATS(t *testing.T) {
+	conn := mqnats.Config{URL: "nats://localhost:4222"}
+	opt := WithNATS(conn, WithNATSGroupID("group"))
 	config := &queueConfig{}
 	opt(config)
 
-	if config.Provider != QueueProviderKafka {
-		t.Errorf("expected Provider to be QueueProviderKafka, got %v", config.Provider)
+	if config.Provider != QueueProviderNATS {
+		t.Errorf("expected Provider to be QueueProviderNATS, got %v", config.Provider)
 	}
-	if config.BootstrapServers != "localhost:9092" {
-		t.Errorf("expected BootstrapServers to be 'localhost:9092', got %s", config.BootstrapServers)
+	if config.natsConfig == nil {
+		t.Fatal("expected natsConfig to be set")
 	}
-	if config.kafkaConfig == nil {
-		t.Error("expected kafkaConfig to be set")
+	if config.natsConfig.Conn.URL != "nats://localhost:4222" {
+		t.Errorf("expected Conn.URL to be 'nats://localhost:4222', got %s", config.natsConfig.Conn.URL)
+	}
+	if config.natsConfig.GroupID != "group" {
+		t.Errorf("expected NATS options to be applied, got GroupID %s", config.natsConfig.GroupID)
 	}
 }
 

@@ -26,7 +26,7 @@ import (
 
 // Only the text model is synthetic and local. It has no network, credentials,
 // tools or runtime adapters. Its evidence is the producer's actual registered
-// S3 object; the surrounding test still requires real Process/Kafka/TLS/MySQL/
+// S3 object; the surrounding test still requires real Process/NATS/TLS/MySQL/
 // containerd/S3 execution and all its original exact-count witnesses.
 type containerCopilotModel struct {
 	project        string

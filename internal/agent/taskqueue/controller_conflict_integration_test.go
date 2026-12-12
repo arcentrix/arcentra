@@ -17,7 +17,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -33,14 +32,13 @@ import (
 	"github.com/arcentrix/arcentra/pkg/nova"
 	taskpayload "github.com/arcentrix/arcentra/pkg/taskqueue"
 	"github.com/bytedance/sonic"
-	ckafka "github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
-// controllerWorkerRecordingQueue 只旁观真实 Process 投递的任务字节，重投仍走原 Nova/Kafka 协议
+// controllerWorkerRecordingQueue 只旁观真实 Process 投递的任务字节，重投仍走原 Nova/NATS 协议
 // 不手工构造作业、步骤或绕过控制面调度
 type controllerWorkerRecordingQueue struct {
 	nova.TaskQueue
@@ -162,7 +160,7 @@ func controllerTerminalRecords(f *controllerWorkerFixture) map[string]terminalRe
 }
 
 // TestControllerWorkerTerminalConflictRoundTrip 覆盖真实命令结束后，原始回执迟于控制面终态到达
-// 唯一替身是本地 librdkafka broker 与 gRPC 投递故障；调度、执行、认证、仓储及磁盘重放均为真实实现
+// 唯一替身是内嵌 NATS JetStream 服务器与 gRPC 投递故障；调度、执行、认证、仓储及磁盘重放均为真实实现
 func TestControllerWorkerTerminalConflictRoundTrip(t *testing.T) {
 	for _, authority := range []string{"cancelled", "timeout", "offline_recovered"} {
 		for _, outcome := range []string{"success", "failed"} {
@@ -380,7 +378,7 @@ func testControllerWorkerTerminalConflict(t *testing.T, authority, outcome, kind
 			t.Fatalf("quarantine falsely treated as successful controller ACK: found=%v err=%v", found, err)
 		}
 		if acknowledgeCompleted(err) != nil {
-			t.Fatalf("durable quarantine did not unblock Kafka task handling: %v", err)
+			t.Fatalf("durable quarantine did not unblock NATS task handling: %v", err)
 		}
 	}
 	conflictID := job.JobRunID
@@ -414,7 +412,7 @@ func testControllerWorkerTerminalConflict(t *testing.T, authority, outcome, kind
 	}
 	assertControllerConflictSnapshot(t, f, authoritativeJob, authoritativeSteps...)
 
-	// 丢弃内存收据/认领并重开同一真实 Agent 的日志，保留原 Kafka 分区和 SQLite
+	// 丢弃内存收据/认领并重开同一真实 Agent 的日志，保留原 JetStream 消费组和 SQLite
 	if err := f.worker.Stop(); err != nil {
 		t.Fatal(err)
 	}
@@ -441,12 +439,12 @@ func testControllerWorkerTerminalConflict(t *testing.T, authority, outcome, kind
 	duplicate := f.tasks[job.JobRunID]
 	f.mu.Unlock()
 	if len(duplicate.Payload) == 0 {
-		t.Fatal("original Process Kafka payload missing")
+		t.Fatal("original Process NATS payload missing")
 	}
 	if _, err := f.producer.Enqueue(&duplicate, nova.Queue(taskpayload.AgentQueue(f.conf.Agent.ID))); err != nil {
 		t.Fatal(err)
 	}
-	// 同一分区串行消费：健康新作业完成证明旧任务已按隔离结果处理，而非阻塞无限重试
+	// 同一消费组串行消费：健康新作业完成证明旧任务已按隔离结果处理，而非阻塞无限重试
 	next := f.submit(&spec.Job{Name: "after-quarantine", Steps: []*spec.Step{controllerWorkerShell("healthy-once", "printf x >> executions")}})
 	f.waitRun(next.RunID, model.PipelineStatusSuccess)
 	nextJobs, err := f.repos.JobRun.ListByPipelineRunID(f.ctx, next.RunID)
@@ -457,7 +455,7 @@ func testControllerWorkerTerminalConflict(t *testing.T, authority, outcome, kind
 		t.Fatalf("subsequent command executions=%q", got)
 	}
 	if got := artifactTestRead(t, workspace, "executions"); got != "x" {
-		t.Fatalf("duplicate Kafka task reran quarantined command: %q", got)
+		t.Fatalf("duplicate NATS task reran quarantined command: %q", got)
 	}
 	if len(observer.snapshot(oldIDs...)) != beforeRestartCalls {
 		t.Fatal("restart/redelivery retried quarantined terminal RPC")
@@ -487,17 +485,10 @@ func assertControllerConflictSnapshot(t *testing.T, f *controllerWorkerFixture, 
 	}
 }
 
-func assertControllerQueueCommitted(t *testing.T, f *controllerWorkerFixture, minimum int64) {
+func assertControllerQueueCommitted(t *testing.T, f *controllerWorkerFixture, minimum uint64) {
 	t.Helper()
-	consumer, err := ckafka.NewConsumer(&ckafka.ConfigMap{"bootstrap.servers": f.conf.MessageQueue.Kafka.BootstrapServers, "group.id": "arcentra-agent-" + f.conf.Agent.ID, "enable.auto.commit": false})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer consumer.Close()
-	topic := strings.ToUpper(taskpayload.AgentQueue(f.conf.Agent.ID))
-	f.wait("Kafka commits every handled task offset", func() bool {
-		partitions, err := consumer.Committed([]ckafka.TopicPartition{{Topic: &topic, Partition: 0}}, 1000)
-		return err == nil && len(partitions) == 1 && partitions[0].Error == nil && int64(partitions[0].Offset) >= minimum
+	f.wait("NATS acknowledges every handled task delivery", func() bool {
+		return natsGroupCommitted(f.ctx, f.conf.MessageQueue.NATS, "arcentra-agent-"+f.conf.Agent.ID, minimum)
 	})
 }
 

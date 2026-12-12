@@ -22,7 +22,7 @@ import (
 )
 
 // TestControllerWorkerEnvironmentResolution 验证真实控制面分发和 Agent Shell 仅解析各层环境一次
-// 快速场景使用 SQLite、Kafka 协议模拟及内存制品存储；真实服务验收复用同一断言
+// 快速场景使用 SQLite、内嵌 NATS JetStream 及内存制品存储；真实服务验收复用同一断言
 func TestControllerWorkerEnvironmentResolution(t *testing.T) {
 	f := newControllerWorkerFixture(t, false, controllerWorkerTLS(t))
 	controllerWorkerAssertEnvironment(t, f, f.store, artifactRPCReference())

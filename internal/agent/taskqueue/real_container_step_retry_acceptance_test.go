@@ -38,7 +38,6 @@ import (
 	"github.com/arcentrix/arcentra/pkg/sandbox"
 	taskpayload "github.com/arcentrix/arcentra/pkg/taskqueue"
 	"github.com/bytedance/sonic"
-	ckafka "github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"github.com/containerd/containerd"
 	"github.com/containerd/containerd/errdefs"
 	"github.com/containerd/containerd/namespaces"
@@ -211,7 +210,7 @@ func (o *containerAcceptanceStepRuntimeEvents) counts(ref sandbox.ResourceRef) (
 	return counts, pid, nil
 }
 
-// containerAcceptanceFailedStepRetry 复用原有八分钟闭环、数据库、Kafka、S3 与专用 daemon
+// containerAcceptanceFailedStepRetry 复用原有八分钟闭环、数据库、NATS、S3 与专用 daemon
 // 已接受的普通和整作业路径先完成；只为关闭门禁的候选重建测试组装，不扩展生产开关
 func containerAcceptanceFailedStepRetry(t *testing.T, f *controllerWorkerFixture, cfg *realContainerSettings, store *containerAcceptanceStorage, publisher executor.LogPublisher, retained map[string]string) {
 	t.Helper()
@@ -1076,7 +1075,7 @@ func containerAcceptanceStepRetrySuccess(t *testing.T, f *controllerWorkerFixtur
 		t.Fatalf("source-attributed terminal ACK replay: %v injected=%d want=2 (step+job)", err, lostACKs)
 	}
 	f.assertReceipt("job", consumer.JobRunID, consumer.ClaimID, consumer.TerminalReportDigest, run.RunID, consumer.JobRunID)
-	t.Logf("job ACK replay: committed=%d originalHandlerInvocations=%d automaticKafkaRedelivery=%t (every RPC source, result, claim, digest and byte verified)", len(jobReceipts), len(beforeDuplicate.invocations), automatic)
+	t.Logf("job ACK replay: committed=%d originalHandlerInvocations=%d automaticNATSRedelivery=%t (every RPC source, result, claim, digest and byte verified)", len(jobReceipts), len(beforeDuplicate.invocations), automatic)
 	counts, pid, err := events.counts(owner.Record.Resource)
 	if err != nil || pid == 0 || pid != pausedPID || counts["create"] != 1 || counts["task-start"] != 1 || counts["exec-create"] != 3 || counts["exec-start"] != 3 || counts["exec-delete"] != 3 || counts["pause"] != 1 || counts["resume"] != 1 {
 		t.Fatalf("actual runtime duplicated effects or changed init: %v pid=%d paused=%d err=%v", counts, pid, pausedPID, err)
@@ -1093,7 +1092,7 @@ func containerAcceptanceStepRetrySuccess(t *testing.T, f *controllerWorkerFixtur
 		}
 		markers, err := containerAcceptanceStepMarkerCounts(logs, f.conf.Agent.ID)
 		if errors.Is(err, errContainerAcceptanceStepLogGap) {
-			return false, nil // Kafka log persistence may still be catching up.
+			return false, nil // NATS log persistence may still be catching up.
 		}
 		if err != nil {
 			return false, err
@@ -1167,18 +1166,18 @@ func containerAcceptanceStepRetrySuccess(t *testing.T, f *controllerWorkerFixtur
 	if _, err := f.producer.Enqueue(&duplicate, nova.Queue(taskpayload.AgentQueue(f.conf.Agent.ID))); err != nil {
 		t.Fatal(err)
 	}
-	// A subsequent real Kafka job is a FIFO barrier, making duplicate-delivery
+	// A subsequent real NATS job is a FIFO barrier, making duplicate-delivery
 	// absence observable rather than a timing-only sleep.
 	barrier := containerAcceptanceStepSubmit(t, f, cfg, &spec.Job{Name: "step-after-duplicate", Steps: []*spec.Step{controllerWorkerShell("barrier", "true")}})
 	containerAcceptanceStepWaitRun(t, f, barrier.RunID, model.PipelineStatusSuccess, o.failure)
 	containerAcceptanceDrainWithAudit(t, f, retained)
 	after, err := f.repos.JobRun.GetByJobRunID(f.ctx, consumer.JobRunID)
 	if err != nil || !reflect.DeepEqual(consumer, after) {
-		t.Fatal("duplicate Kafka delivery mutated completed step job")
+		t.Fatal("duplicate NATS delivery mutated completed step job")
 	}
 	afterCounts, _, err := events.counts(owner.Record.Resource)
 	if err != nil || !reflect.DeepEqual(counts, afterCounts) {
-		t.Fatal("duplicate Kafka delivery repeated an original runtime effect")
+		t.Fatal("duplicate NATS delivery repeated an original runtime effect")
 	}
 	f.mu.Lock()
 	afterReceipts := append([]controllerWorkerReceipt(nil), f.receipts["job/"+consumer.JobRunID]...)
@@ -1187,7 +1186,7 @@ func containerAcceptanceStepRetrySuccess(t *testing.T, f *controllerWorkerFixtur
 	f.mu.Unlock()
 	afterDuplicate := delivery.snapshot()
 	if _, err := afterDuplicate.validate(afterReceipts, true); err != nil || !reflect.DeepEqual(beforeDuplicate.calls, afterDuplicate.calls) || !reflect.DeepEqual(beforeDuplicate.stepCalls, afterDuplicate.stepCalls) || !reflect.DeepEqual(failedReceipts, afterFailedReceipts) || !reflect.DeepEqual(jobReceipts, afterReceipts) || afterLostACKs != lostACKs {
-		t.Fatalf("manual Kafka duplicate changed terminal delivery ledger: %v", err)
+		t.Fatalf("manual NATS duplicate changed terminal delivery ledger: %v", err)
 	}
 	f.assertReceipt("job", consumer.JobRunID, consumer.ClaimID, consumer.TerminalReportDigest, run.RunID, consumer.JobRunID)
 	store.mu.Lock()
@@ -1197,7 +1196,7 @@ func containerAcceptanceStepRetrySuccess(t *testing.T, f *controllerWorkerFixtur
 	sameDownloads := reflect.DeepEqual(beforeDownloads, o.downloads)
 	o.mu.Unlock()
 	if finalUploads != uploads || !sameDownloads {
-		t.Fatal("manual Kafka duplicate repeated S3 upload or input download")
+		t.Fatal("manual NATS duplicate repeated S3 upload or input download")
 	}
 	o.mu.Lock()
 	barrierOwner := o.barrierOwner
@@ -1212,7 +1211,7 @@ func containerAcceptanceStepRetrySuccess(t *testing.T, f *controllerWorkerFixtur
 		t.Fatal(err)
 	}
 
-	t.Log("earlier=1, failed-command=2, generation=1, session=1, init=1, Resume=1, publication=1; exact failed terminal/CAS/job ACK replay and separately observed manual Kafka duplicate retained immutable source/input/artifact provenance")
+	t.Log("earlier=1, failed-command=2, generation=1, session=1, init=1, Resume=1, publication=1; exact failed terminal/CAS/job ACK replay and separately observed manual NATS duplicate retained immutable source/input/artifact provenance")
 }
 
 func containerAcceptanceStepRetryRefusal(t *testing.T, f *controllerWorkerFixture, cfg *realContainerSettings, store *containerAcceptanceStorage, events *containerAcceptanceStepRuntimeEvents, retained map[string]string, scenario string) {
@@ -1423,7 +1422,7 @@ func containerAcceptanceStepRetryRefusal(t *testing.T, f *controllerWorkerFixtur
 			_, ok := cancelledJobs.Load(tr.Scope.Identity.JobRunID)
 			return ok, nil
 		}); err != nil {
-			t.Fatalf("actual Kafka control cancellation reaches Agent: %v", err)
+			t.Fatalf("actual NATS control cancellation reaches Agent: %v", err)
 		}
 		wantRun, wantJob = model.PipelineStatusCancelled, model.JobRunStatusCancelled
 	}
@@ -1843,26 +1842,21 @@ func containerAcceptanceStepBarrierEffects(events []sandbox.ContainerAcceptanceE
 	return nil
 }
 
-// 比较真实代理分区的最终高水位，避免新增前置场景后固定低阈值误报已提交
+// 比较真实代理主题的最终消息序号，避免新增前置场景后固定低阈值误报已确认
 func containerAcceptanceStepQueueDrained(t *testing.T, f *controllerWorkerFixture) {
 	t.Helper()
-	consumer, err := ckafka.NewConsumer(&ckafka.ConfigMap{"bootstrap.servers": f.conf.MessageQueue.Kafka.BootstrapServers, "group.id": "arcentra-agent-" + f.conf.Agent.ID, "enable.auto.commit": false})
-	if err != nil {
-		t.Fatal(err)
+	natsConf, group, topic := f.conf.MessageQueue.NATS, "arcentra-agent-"+f.conf.Agent.ID, strings.ToUpper(taskpayload.AgentQueue(f.conf.Agent.ID))
+	count, lastSequence, err := natsTopicState(f.ctx, natsConf, topic)
+	if err != nil || count < 32 {
+		t.Fatalf("final task count missing combined scenarios: count=%d error=%v", count, err)
 	}
-	defer consumer.Close()
-	topic := strings.ToUpper(taskpayload.AgentQueue(f.conf.Agent.ID))
-	_, watermark, err := consumer.QueryWatermarkOffsets(topic, 0, 3000)
-	if err != nil || watermark < 32 {
-		t.Fatalf("final task watermark missing combined scenarios: offset=%d error=%v", watermark, err)
-	}
-	f.wait("every combined task offset committed", func() bool {
-		positions, err := consumer.Committed([]ckafka.TopicPartition{{Topic: &topic, Partition: 0}}, 1000)
-		return err == nil && len(positions) == 1 && positions[0].Error == nil && int64(positions[0].Offset) == watermark
+	f.wait("every combined task delivery acknowledged", func() bool {
+		info, err := natsConsumerInfo(f.ctx, natsConf, group)
+		return err == nil && info.NumAckPending == 0 && info.NumPending == 0 && info.AckFloor.Stream >= lastSequence
 	})
-	_, finalWatermark, err := consumer.QueryWatermarkOffsets(topic, 0, 3000)
-	if err != nil || finalWatermark != watermark {
-		t.Fatal("task publication changed while checking final commit watermark")
+	finalCount, finalSequence, err := natsTopicState(f.ctx, natsConf, topic)
+	if err != nil || finalCount != count || finalSequence != lastSequence {
+		t.Fatal("task publication changed while checking final acknowledgment position")
 	}
 }
 

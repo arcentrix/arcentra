@@ -35,7 +35,7 @@ type controllerCheckoutQueued struct {
 	payload taskpayload.JobRunTaskPayload
 }
 
-// controllerCheckoutQueue 在真实 Kafka 发布前只读检查控制面保存的源绑定
+// controllerCheckoutQueue 在真实 NATS 发布前只读检查控制面保存的源绑定
 // JobRun 和 StepRun 仍全部由 Process.Submit 创建，不预置执行记录
 type controllerCheckoutQueue struct {
 	nova.TaskQueue
@@ -54,7 +54,7 @@ func (q *controllerCheckoutQueue) Enqueue(task *nova.Task, options ...nova.Optio
 			return nil, err
 		}
 		if job == nil {
-			return nil, fmt.Errorf("job was not persisted before Kafka publication")
+			return nil, fmt.Errorf("job was not persisted before NATS publication")
 		}
 		select {
 		case q.queued <- controllerCheckoutQueued{job: *job, payload: payload}:
@@ -206,7 +206,7 @@ func controllerCheckoutDrain(f *controllerWorkerFixture) {
 }
 
 // TestControllerWorkerCheckoutProvenanceRoundTrip 使用真实控制面、Git、Shell、TLS gRPC 和 SQLite
-// 仅 Kafka broker 使用 librdkafka MockCluster，制品传输使用已有内存存储替身
+// 仅消息队列使用内嵌 NATS JetStream 服务器，制品传输使用已有内存存储替身
 func TestControllerWorkerCheckoutProvenanceRoundTrip(t *testing.T) {
 	for _, loseACK := range []bool{false, true} {
 		name := "success"
@@ -243,22 +243,22 @@ func TestControllerWorkerCheckoutProvenanceRoundTrip(t *testing.T) {
 				t.Fatalf("unexpected ACK loss: %d", lostACKs)
 			}
 			if len(duplicate.Payload) == 0 {
-				t.Fatal("original Process Kafka task was not captured")
+				t.Fatal("original Process NATS task was not captured")
 			}
 			if _, err := f.producer.Enqueue(&duplicate, nova.Queue(taskpayload.AgentQueue(f.conf.Agent.ID))); err != nil {
 				t.Fatal(err)
 			}
-			// 同一 Kafka 分区的后继作业和提交位点证明重复任务已消费，没有只等待任意延迟
+			// 同一消费组的后继作业和确认状态证明重复任务已消费，没有只等待任意延迟
 			next := f.submit(&spec.Job{Name: "after-duplicate", Steps: []*spec.Step{controllerWorkerShell("healthy", "printf x > executions")}})
 			f.waitRun(next.RunID, model.PipelineStatusSuccess)
 			assertControllerQueueCommitted(t, f, 3)
 			controllerCheckoutDrain(f)
 			actual := controllerCheckoutAssertEvidence(t, f, expected, initial)
 			if !reflect.DeepEqual(job, actual) {
-				t.Fatalf("duplicate Kafka delivery mutated accepted checkout record: before=%+v after=%+v", job, actual)
+				t.Fatalf("duplicate NATS delivery mutated accepted checkout record: before=%+v after=%+v", job, actual)
 			}
 			if got := artifactTestRead(t, workspace, "executions"); got != "x" {
-				t.Fatalf("duplicate Kafka task reran checkout shell: %q", got)
+				t.Fatalf("duplicate NATS task reran checkout shell: %q", got)
 			}
 			if got := controllerCheckoutGit(t, f.ctx, workspace, "rev-parse", "HEAD"); got != changed {
 				t.Fatalf("duplicate task replaced user-selected checkout: %s", got)

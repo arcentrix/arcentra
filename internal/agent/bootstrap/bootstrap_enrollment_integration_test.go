@@ -39,12 +39,10 @@ import (
 	"github.com/arcentrix/arcentra/pkg/cron"
 	"github.com/arcentrix/arcentra/pkg/id"
 	"github.com/arcentrix/arcentra/pkg/log"
-	kafkaconfig "github.com/arcentrix/arcentra/pkg/mq/kafka"
+	mqnats "github.com/arcentrix/arcentra/pkg/mq/nats"
 	"github.com/arcentrix/arcentra/pkg/nova"
 	"github.com/arcentrix/arcentra/pkg/safe"
-	taskpayload "github.com/arcentrix/arcentra/pkg/taskqueue"
 	"github.com/bytedance/sonic"
-	ckafka "github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"go.uber.org/zap"
 	"golang.org/x/crypto/bcrypt"
 	"google.golang.org/grpc"
@@ -243,7 +241,7 @@ func (f *enrollmentFixture) lifecycle() (*Agent, func()) {
 	conf := &config.AgentConfig{
 		Agent:     config.AgentInfo{Name: "synthetic dynamically enrolled worker", Mode: "baremetal", WorkspaceDir: filepath.Join(f.root, "workspace"), JobTimeout: 30, IdentityPersistence: config.IdentityPersistenceConfig{Enabled: true, Directory: filepath.Join(f.root, "private-identity")}},
 		Grpc:      config.GrpcConfig{ServerAddr: f.address, RegistrationToken: enrollmentTestToken, TLS: f.tls, ReadWriteTimeout: 2},
-		TaskQueue: nova.TaskQueueConfig{DelaySlotCount: 1, DelaySlotDuration: 3600, SessionTimeout: 6000, MaxPollInterval: 120000},
+		TaskQueue: nova.TaskQueueConfig{DelaySlotCount: 1, DelaySlotDuration: 3600, AckWait: 6},
 	}
 	client, err := agentgrpc.NewGrpcClient(*config.ProvideGrpcClientConfig(conf))
 	if err != nil {
@@ -496,14 +494,10 @@ func (f *enrollmentFixture) wait(description string, predicate func() bool) {
 
 func TestDynamicEnrollmentRestoresTerminalJournalThroughRealProcessAndWorker(t *testing.T) {
 	if testing.Short() {
-		t.Skip("real Kafka wire-protocol lifecycle integration")
+		t.Skip("embedded NATS JetStream lifecycle integration")
 	}
 	f := newEnrollmentFixture(t, true)
-	cluster, err := ckafka.NewMockCluster(1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(cluster.Close)
+	natsConf := startEnrollmentNATSServer(t)
 	first, stopFirst := f.lifecycle()
 	if _, err := first.AgentService.Register(f.ctx, nil); err != nil {
 		t.Fatal(err)
@@ -512,14 +506,8 @@ func TestDynamicEnrollmentRestoresTerminalJournalThroughRealProcessAndWorker(t *
 	if _, err := first.AgentService.Heartbeat(f.ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, prefix := range []string{taskpayload.AgentTopicPrefix(identity), taskpayload.AgentControlTopicPrefix(identity)} {
-		for _, suffix := range []string{"_PRIORITY_NORMAL", "_PRIORITY_HIGH", "_PRIORITY_LOW", "_TASKS_DELAY_0"} {
-			if err := cluster.CreateTopic(strings.ToUpper(prefix+suffix), 1, 1); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	first.AgentConf.MessageQueue.Kafka = kafkaconfig.Config{BootstrapServers: cluster.BootstrapServers(), SecurityProtocol: "PLAINTEXT"}
+	// JetStream 无需预建主题，流在首次连接时创建
+	first.AgentConf.MessageQueue.NATS = natsConf
 	if err := first.startWorkers(); err != nil {
 		t.Fatal(err)
 	}
@@ -527,7 +515,7 @@ func TestDynamicEnrollmentRestoresTerminalJournalThroughRealProcessAndWorker(t *
 		t.Fatal("authenticated dynamic enrollment did not start real workers")
 	}
 	producer, err := process.ProvideTaskQueueProducer(&controlconfig.AppConfig{
-		MessageQueue: controlconfig.MessageQueueConfig{Kafka: kafkaconfig.Config{BootstrapServers: cluster.BootstrapServers(), SecurityProtocol: "PLAINTEXT"}},
+		MessageQueue: controlconfig.MessageQueueConfig{NATS: natsConf},
 		TaskQueue:    nova.TaskQueueConfig{MessageFormat: "sonic", MessageCodec: "sonic"},
 	}, nil)
 	if err != nil {
@@ -588,7 +576,7 @@ func TestDynamicEnrollmentRestoresTerminalJournalThroughRealProcessAndWorker(t *
 	beforeReplay := len(f.receipts["step/"+step.StepRunID])
 	f.mu.Unlock()
 	second, _ := f.lifecycle()
-	second.AgentConf.MessageQueue.Kafka = first.AgentConf.MessageQueue.Kafka
+	second.AgentConf.MessageQueue.NATS = first.AgentConf.MessageQueue.NATS
 	if err := second.registerAndStart(); err != nil {
 		t.Fatal(err)
 	}
@@ -630,7 +618,7 @@ func TestDynamicEnrollmentRestoresTerminalJournalThroughRealProcessAndWorker(t *
 	}
 }
 
-func TestAgentKafkaStartupErrorDoesNotExposeBrokerSettings(t *testing.T) {
+func TestAgentNATSStartupErrorDoesNotExposeBrokerSettings(t *testing.T) {
 	f := newEnrollmentFixture(t, true)
 	app, cleanup := f.lifecycle()
 	defer cleanup()
@@ -640,12 +628,12 @@ func TestAgentKafkaStartupErrorDoesNotExposeBrokerSettings(t *testing.T) {
 	if _, err := app.AgentService.Heartbeat(f.ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	app.AgentConf.MessageQueue.Kafka = kafkaconfig.Config{BootstrapServers: "127.0.0.1:9092", SecurityProtocol: "CANARY_PRIVATE_BROKER_CONFIG"}
+	app.AgentConf.MessageQueue.NATS = mqnats.Config{URL: "nats://CANARY_PRIVATE_USER:CANARY_PRIVATE_URL_PASSWORD@127.0.0.1:1", Username: "CANARY_PRIVATE_USERNAME", Password: "CANARY_PRIVATE_PASSWORD", Token: "CANARY_PRIVATE_TOKEN", ConnectTimeout: 1}
 	err := app.startWorkers()
-	if err == nil || !strings.Contains(err.Error(), "create agent Kafka log publisher") || strings.Contains(err.Error(), "CANARY_PRIVATE") || errors.Unwrap(err) == nil {
-		t.Fatalf("unsafe or missing Kafka startup error: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "create agent NATS log publisher") || strings.Contains(err.Error(), "CANARY_PRIVATE") || errors.Unwrap(err) == nil {
+		t.Fatalf("unsafe or missing NATS startup error: %v", err)
 	}
 	if app.IsReady() || app.TaskQueue != nil {
-		t.Fatal("failed Kafka startup became ready")
+		t.Fatal("failed NATS startup became ready")
 	}
 }

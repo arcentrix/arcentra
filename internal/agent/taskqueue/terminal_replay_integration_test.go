@@ -162,7 +162,7 @@ func TestDurableTerminalReplayAfterCommittedAckLossAndRestart(t *testing.T) {
 			if err != nil || job.Status != 4 || job.TerminalReportDigest == "" {
 				t.Fatalf("job replay failed: %+v %v", job, err)
 			}
-			// 模拟 Kafka 尚未提交消费偏移；服务端拒绝再次取得执行权，不能再次执行 Shell
+			// 模拟 NATS 尚未确认消息；服务端拒绝再次取得执行权，不能再次执行 Shell
 			if err := executeJobRun(workerCtx, conf, client, nil, payload); acknowledgeCompleted(err) != nil {
 				t.Fatalf("completed task redelivery not rejected safely: %v", err)
 			}

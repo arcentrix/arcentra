@@ -32,7 +32,7 @@ import (
 )
 
 // chainFailureRuntime 只模拟离线会话边界，不启动容器、不执行宿主 Shell
-// 测试保留真实 Process、Kafka MockCluster、TLS RPC 和 SQLite，不构成真实容器验收
+// 测试保留真实 Process、内嵌 NATS JetStream、TLS RPC 和 SQLite，不构成真实容器验收
 // 所有异步观测都受同一把锁保护
 type chainFailureRuntime struct {
 	mu       sync.Mutex
@@ -184,7 +184,7 @@ func startChainFailureWorker(runtime *chainFailureRuntime) func(context.Context,
 		}
 		options := []nova.QueueOption{
 			nova.WithMessageCodec(codec), nova.WithTopicPrefix(taskpayload.AgentTopicPrefix(conf.Agent.ID)), nova.WithGroupID("arcentra-agent-" + conf.Agent.ID),
-			nova.WithKafka(conf.MessageQueue.Kafka.BootstrapServers, nova.WithKafkaAuth("PLAINTEXT", "", "", ""), nova.WithKafkaAutoCommit(false), nova.WithKafkaSessionTimeout(qcfg.SessionTimeout), nova.WithKafkaMaxPollInterval(qcfg.MaxPollInterval), nova.WithKafkaDelaySlots(qcfg.DelaySlotCount, time.Duration(qcfg.DelaySlotDuration)*time.Second)),
+			nova.WithNATS(conf.MessageQueue.NATS, nova.WithNATSAutoCommit(false), nova.WithNATSAckWait(time.Duration(qcfg.AckWait)*time.Second), nova.WithNATSDelaySlots(qcfg.DelaySlotCount, time.Duration(qcfg.DelaySlotDuration)*time.Second)),
 		}
 		queue, err := nova.NewTaskQueue(options...)
 		if err != nil {
